@@ -163,6 +163,7 @@ DEV.register(2, {
   badge(idx, ctx) { return ""; },      // 格子右下角的小字
   actLabel(act, ctx) { return act.acttype; }, // 時間軸上每一步的文字
   motion(ctx) { return DEV.util.motion(ctx); }, // 盤面的落下動態，見下方「落下動態」
+  layers: [{ name: "frame", behind: false, z: 0, follow: false, cls(idx, ctx) { return []; }, text(idx, ctx) { return ""; } }], // 畫在圖標前面或後面的圖層，見下方「圖層」
 });
 ```
 
@@ -195,7 +196,7 @@ DEV.register(2, {
 介面語言：外掛不需要處理語系，只寫一種語言的外掛照常運作，兩種語言都顯示同一份文字。要支援雙語時：
 
 - `DEV.lang` 是目前的語言（`"en"` 或 `"zh"`），`DEV.t({ en, zh })` 依目前語言取字，缺的語言用 `en`；字串原樣回傳。
-- `title`、`modes` 的值，以及 `panel`、`badge`、`label`、`actLabel` 的回傳值，都可以直接寫成 `{ en, zh }`，公版會依語言取；組字串時在函式裡用 `DEV.t`。
+- `title`、`modes` 的值，以及 `panel`、`badge`、`label`、`actLabel` 與圖層 `text` 的回傳值，都可以直接寫成 `{ en, zh }`，公版會依語言取；組字串時在函式裡用 `DEV.t`。
 - 切換語言時公版會重畫整個畫面，外掛不用自己處理。
 - 外掛可能放到還沒有語言切換的舊版 problab 時，先寫 `const T = DEV.t || ((v) => v.en);` 再用 `T({ en, zh })`；舊版沒有 `DEV.t`，直接呼叫會讓盤面畫不出來。
 
@@ -238,6 +239,41 @@ motion(ctx) {
   return m;
 },
 ```
+
+### 圖層（layers）
+
+`layers` 把標示畫在圖標前面或後面的獨立元素裡，每一層自己決定在哪一側、在同一側各層之間的順序，以及要不要跟著落下動態移動。屬於「位置」的標示用固定不動的層，圖標可以從中間落過去，例如黏住的框、鎖定的格子、位置倍數；屬於「圖標」、但必須蓋在旁邊滑過的格子上面的裝飾，用跟著格子移動的層。
+
+```js
+layers: [
+  // 圖標後面、比格子大一圈，只露出外圈；跟著圖標移動
+  { name: "halo", behind: true, follow: true, cls: (idx, ctx) => (glowing(ctx, idx) ? ["halo"] : []) },
+  // 圖標前面、固定在原位：圖標從框裡滑過；z 1 讓它疊在 tag 上面
+  { name: "frame", z: 1, cls: (idx, ctx) => (framed(ctx).has(idx) ? ["frame"] : []) },
+  // 圖標前面、跟著圖標移動，文字放在右上角
+  { name: "tag", follow: true, cls: (idx, ctx) => (tagged(ctx, idx) ? ["tag"] : []), text: (idx, ctx) => tagged(ctx, idx) && "x2" },
+],
+```
+
+| 欄位 | 意思 |
+| --- | --- |
+| `name` | 寫在每個元素的 `data-layer`；省略時是這一層在 `layers` 裡的索引 |
+| `behind` | `true`：在圖標後面，會被圖標蓋住。省略或 `false`：在圖標前面，蓋住圖標，也在中獎框之上 |
+| `z` | 同一側各層之間的順序，大的在上；預設 0，`z` 相同時依 `layers` 的順序，後面的在上。`z` 不會把層移到圖標的另一側：實際的 `z-index` 由公版換算 |
+| `follow` | `true`：和所屬的格子播同一段落下（位移、延遲、曲線與淡入）。省略或 `false`：永遠不動 |
+| `cls(idx, ctx)` | 這一層在這一格要加的 class，字串或陣列 |
+| `text(idx, ctx)` | 這一層在這一格的文字，規則和 `label` 相同：純文字、可以是 `{ en, zh }`、回傳 `""`、`null`、`undefined`、`false` 代表沒有，ID 模式不呼叫 |
+
+- `cls` 有回傳 class 或 `text` 有回傳文字的格子才會產生元素。元素帶 `layer`、回傳的 class，圖標後面的層加 `behind`，跟隨的層加 `follow`。
+- 圖標後面的層和格子一樣大，會被圖標完全蓋住。看得到的地方是：超出格子的部分（負的 `inset`、`outline` 或 `box-shadow`，如上面的光暈）、格子透明的地方（Z 系列空格、不存在的格子），以及變暗的格子底下。
+- 元素剛好蓋住所屬的格子（同大小、8 px 圓角），文字置中、字級同圖標。元素不接收滑鼠，移上去和點擊照樣作用在格子上。
+- 「Wins this step」聚焦單一筆中獎時，跟隨的層和格子一起變暗（class `dim`），固定的層不變。格子的 `hit`、`changed`、`dim` 等 class 不會套到層上。
+- 每次重畫都會對每一格（含不存在的格子）呼叫 `cls` 與 `text`，請保持輕量；demo 1 每一步只算一次標示。
+- 層的元素接在 `#board` 所有格子後面，`board.children[idx]` 仍是第 `idx` 格。
+- 層的樣式寫在外掛的 `css`，以 `body[data-gid="<gid>"]` 限定範圍。
+- 要固定在原位的標示，不必再畫在格子的 `::before`、自己抵銷落下的位移：不給 `follow` 的層不依賴公版怎麼播格子的動態。
+
+demo 1 的外掛三種都用到：每個 Wild 後面墊一圈跟著移動的光暈；`gravity` 這一步，上一步消掉的位置在圖標前面留著虛線框，剩下的圖標從框裡滑過；往下滑的圖標帶著 `↓n` 標示一起移動。
 
 ## 自訂配色
 

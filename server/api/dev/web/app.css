@@ -233,7 +233,17 @@ kbd {
 .board {
   display: grid; gap: 5px; justify-self: center;
   padding: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  /* layer 以 grid-area 對齊格子、絕對定位，需要盤面當定位基準；isolate 讓 z 為負的 layer 在格子下面、盤面底色上面 */
+  position: relative; isolation: isolate;
 }
+/* 外掛 layers 的元素（common.js 的 layerCells）：大小與圓角同格子，文字置中、字級同圖標；
+   滑鼠與點擊穿透到下面的格子。z-index 由 common.js 依 behind 與 z 換算後寫在元素上 */
+.layer {
+  position: absolute; inset: 0; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; font-weight: 700; font-size: calc(var(--cell, 64px) * 0.28);
+}
+.layer.dim { opacity: .3; }
 .cell {
   position: relative;
   width: var(--cell, 64px); height: var(--cell, 64px);

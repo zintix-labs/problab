@@ -952,6 +952,13 @@ function playMotion(board, motion, timing, size) {
   const py = size + (parseFloat(gs.rowGap) || 0);
   const token = (state.motionToken = (state.motionToken || 0) + 1);
   board.classList.add("moving");
+  // 跟著格子移動的 layer（follow）和格子播同一段動態；固定的 layer 不動
+  const follow = new Map();
+  board.querySelectorAll(".layer.follow").forEach((el) => {
+    const idx = Number(el.dataset.idx);
+    if (!follow.has(idx)) follow.set(idx, []);
+    follow.get(idx).push(el);
+  });
   const anims = [];
   motion.forEach((m, idx) => {
     const el = board.children[idx];
@@ -960,7 +967,8 @@ function playMotion(board, motion, timing, size) {
     const frames = m.fade
       ? [{ translate: from, opacity: 0 }, { opacity: 1, offset: 0.45 }, { translate: "0px 0px", opacity: 1 }]
       : [{ translate: from }, { translate: "0px 0px" }];
-    anims.push(el.animate(frames, { duration: timing.drop, delay: timing.delay(m), easing: "cubic-bezier(.25, .7, .35, 1)", fill: "backwards" }).finished);
+    const opts = { duration: timing.drop, delay: timing.delay(m), easing: "cubic-bezier(.25, .7, .35, 1)", fill: "backwards" };
+    for (const e of [el, ...(follow.get(idx) || [])]) anims.push(e.animate(frames, opts).finished);
   });
   Promise.allSettled(anims).then(() => {
     if (state.motionToken === token) board.classList.remove("moving");
@@ -991,6 +999,8 @@ function renderBoard(ctx) {
   const size = cellSize(columns, rows);
   board.style.setProperty("--cell", `${size}px`);
   board.style.gridTemplateColumns = `repeat(${columns}, ${size}px)`;
+  // 列也寫明，layer 用 grid-area 對齊格子時才有確定的格線
+  board.style.gridTemplateRows = `repeat(${rows}, ${size}px)`;
   board.classList.toggle("focus", state.focusDetail >= 0);
   const motion = animate ? boardMotion(ctx, p) : null;
   const timing = motion ? motionTiming(motion) : null;
@@ -1029,8 +1039,52 @@ function renderBoard(ctx) {
       `${badge ? `<span class="badge">${esc(badge)}</span>` : ""}</div>`
     );
   }
-  board.innerHTML = cells.join("");
+  board.innerHTML = cells.join("") + layerCells(ctx, p, { columns, rows, hits, motion, timing });
   if (motion) playMotion(board, motion, timing, size);
+}
+
+// 外掛的 layers：疊在盤面上的多層標示。behind 決定在圖標前面（蓋住圖標）還是後面（被圖標蓋住），
+// z 決定同一側各層的上下，z 相同時依 layers 的順序、後面的在上；follow 決定跟不跟著格子的落下動態移動。
+// 實際的 z-index：前面的層從 2 往上排（格子是 auto、中獎格是 1），後面的層從 -1 往下排（盤面以 isolation 隔出疊放範圍，
+// 所以仍在盤面底色上面）。layer 元素以 grid-area 對齊所屬的格子、絕對定位，不佔排版，
+// 全部接在格子後面，board.children[idx] 仍是第 idx 格
+function layerOrder(layers) {
+  const list = layers
+    .map((layer, i) => ({ layer, i, z: layer && Number.isFinite(layer.z) ? layer.z : 0 }))
+    .filter((x) => x.layer)
+    .sort((a, b) => a.z - b.z || a.i - b.i);
+  const back = list.filter((x) => x.layer.behind);
+  const front = list.filter((x) => !x.layer.behind);
+  back.forEach((x, k) => (x.zIndex = k - back.length));
+  front.forEach((x, k) => (x.zIndex = k + 2));
+  return [...back, ...front];
+}
+
+function layerCells(ctx, p, { columns, rows, hits, motion, timing }) {
+  if (!Array.isArray(p.layers)) return "";
+  const out = [];
+  layerOrder(p.layers).forEach(({ layer, i: li, zIndex: z }) => {
+    const name = String(layer.name ?? li);
+    for (let idx = 0; idx < columns * rows; idx++) {
+      const cls = layer.cls ? [].concat(layer.cls(idx, ctx) || []).filter(Boolean) : [];
+      // 和 label 一樣：ID 模式不呼叫 text，""、null、undefined、false 都是不顯示
+      const raw = state.symMode === "id" || !layer.text ? "" : pickLang(layer.text(idx, ctx));
+      const text = raw === null || raw === undefined || raw === false ? "" : String(raw);
+      if (!cls.length && !text) continue;
+      const all = ["layer", ...cls];
+      if (layer.behind) all.push("behind");
+      const vars = [`grid-area:${Math.floor(idx / columns) + 1} / ${(idx % columns) + 1} / span 1 / span 1`, `z-index:${z}`];
+      if (layer.follow) {
+        all.push("follow");
+        // 跟著圖標走的 layer 也跟著中獎明細的聚焦變暗，並帶和格子相同的 --after
+        if (state.focusDetail >= 0 && !hits.has(idx)) all.push("dim");
+        const mv = motion && motion.get(idx);
+        if (mv) vars.push(`--after:${timing.delay(mv) + timing.drop}ms`);
+      }
+      out.push(`<div class="${esc(all.join(" "))}" data-layer="${esc(name)}" data-idx="${idx}" style="${vars.join(";")}">${esc(text)}</div>`);
+    }
+  });
+  return out.join("");
 }
 
 // label 的寬度，以等寬字型的半形字為 1：中日韓與全形字約 1em 寬，等寬字型的半形字是 0.6em，算成 1.7。
