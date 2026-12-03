@@ -14,6 +14,7 @@ In this document a "cycle" is the result of one `Machine.Spin` call (one SpinRes
 make dev   # same as go run ./cmd/dev; opens http://localhost:5808/dev
 go run ./cmd/dev -addr :5810 -open=false   # another port, no browser (e.g. to run two at once)
 go run ./cmd/dev -lang zh                  # Chinese as the default UI language
+go run ./cmd/dev -rounds 200               # 200 bets per Spin by default
 ```
 
 Press Ctrl+C to stop; open connections get up to 5 seconds.
@@ -63,7 +64,7 @@ The SymbolName / SymbolID button under the board (or I) chooses whether cells an
 | Choice | What a choice game does at a choice point: `first` (default, position 0), `last` (the last position) or `player` (stop at the choice point and let you pick) |
 | Input | `Seed` or `Snap`, stated explicitly; the backend never guesses from the value |
 | Value | Seed: blank for an automatic seed, a decimal integer (int64), `hex:…` or `utf8:…`; any other string without a prefix is rejected. Snap: a cycle's `start_b64u` |
-| Bets | 1–1000 for Seed (larger values are clamped to 1000); always 1 for Snap and player |
+| Bets | 1–10000 for Seed (larger values are clamped to 10000); always 1 for Snap and player. The browser remembers the count of your last manual Spin (Seed input, not player) and starts with it next time; until then it uses the application's default (`svrcfg.SvrCfg.DevRounds`, `devcli.Options.Rounds` or `cmd/dev -rounds`, 1–10000), or 50 when none is set. A `rounds` in the URL wins for that page and is not remembered. Leaving Snap or player restores this count |
 
 ### Seed and Snap
 
@@ -103,7 +104,7 @@ Bets from manual Spins add up to one player session across games, bet modes and 
 - **Bet history**: the last 10,000 bets, newest first, with bet number, game, BetMode, FG, bet and win multiple, filterable with "Only ≥ X x" (separate from the bet list filter). "New window" replays the bet in a new tab through a replay link, and "Copy link" copies the same URL. Beyond 10,000 bets only the oldest records are dropped; the numbers and the trend chart still cover the whole session. If the bust happened before the retained range, only the trend point it falls in is known, shown as "between bets #a and #b".
 - **Reset**: click twice (the first click asks for confirmation) to clear all stats and bet history and start over.
 
-Stats live in the browser's IndexedDB and survive reloads. All dev tabs in the same browser share one copy, so spinning in several tabs at once interleaves their records. Without IndexedDB the stats are disabled and everything else works. Each bet stores its whole replay input (every cycle's `start_b64u`, plus `choice`, `choose_next` and `cp` for continuations) and a hash of the result, not the board, so 10,000 bets take a few MB. The trend data is stored separately in at most 2048 buckets; when full, neighbouring buckets merge and each covers twice as many bets, so it stays at a few hundred KB however long you play. Each bucket keeps the cumulative values at its end, its highs and lows, its max drawdown and its max multiple, so merging never flattens peaks, troughs or drawdowns. When upgrading from an older version, the trend data can only be rebuilt from the records retained at that time. After the game config or code changes, an old record may replay differently from what was recorded, and the status line shows a warning.
+Stats live in the browser's IndexedDB and survive reloads. All dev tabs in the same browser share one copy, so spinning in several tabs at once interleaves their records. Without IndexedDB the stats are disabled and everything else works. Each bet stores its whole replay input (every cycle's `start_b64u`, plus `choice`, `choose_next` and `cp` for continuations) and a hash of the result, not the board, so 10,000 bets take a few MB. Bets from a normal Seed Spin store the hash the server computed (`hv: 2`); player bets store a hash computed in the browser from the full result, as older records do. Each kind is checked with its own method on replay, so records from older versions keep working. The trend data is stored separately in at most 2048 buckets; when full, neighbouring buckets merge and each covers twice as many bets, so it stays at a few hundred KB however long you play. Each bucket keeps the cumulative values at its end, its highs and lows, its max drawdown and its max multiple, so merging never flattens peaks, troughs or drawdowns. When upgrading from an older version, the trend data can only be rebuilt from the records retained at that time. After the game config or code changes, an old record may replay differently from what was recorded, and the status line shows a warning.
 
 ## URL parameters
 
@@ -119,7 +120,7 @@ History replay links carry the whole bet's replay input instead, run only that b
 http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<replay input>&h=<result hash>&n=18&step=3
 ```
 
-`replay` is the JSON of every cycle's replay input encoded as base64url, `h` is the result hash at recording time (the status line warns when the replay differs), `n` is the bet number in the session, and `step` is optional. On a page opened from such a link, "Copy link" produces the same kind of URL.
+`replay` is the JSON of every cycle's replay input encoded as base64url, `h` is the result hash at recording time (the status line warns when the replay differs), `hv` is its version (`2` for a server hash, absent for a browser hash), `n` is the bet number in the session, and `step` is optional. On a page opened from such a link, "Copy link" produces the same kind of URL.
 
 "Copy link" under the board turns the current step into the URL above (filling in the seed actually used when Seed was blank), for bug reports. Player choices are not in the URL, so player bets reproduce only cycle 0; for those and for multi-cycle bets from a Snap input, a ⚠ appears next to the button with an explanation in its tooltip.
 
@@ -127,21 +128,23 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<replay input>&h=<res
 
 | Item | Limit |
 | --- | --- |
-| Bets per batch | 1–1000 |
+| Bets per batch | 1–10000 (`format: "full"` in the API: 1–1000) |
 | Bet multiplier | 1–100 |
 | Cycles per bet | `problab.DefaultMaxSegments` |
 | Request body size | 1 MB |
 
-A batch is returned only once it is fully computed and lives only in browser memory. The browser also remembers the last game, SymbolName / SymbolID, theme, UI language, autoplay, win filters and starting balance; the player stats records live in IndexedDB (see "Player stats").
+A batch is returned only once it is fully computed and lives only in browser memory. For a normal Seed Spin the browser keeps only each bet's summary (win, FG, cycles, replay input and result hash), about a hundred bytes a bet however large the game is, so 10,000 bets of any game take about 1.5 MB. Opening a bet recomputes it on the server from its replay input with `/dev/replay`, usually in tens of milliseconds; the 24 most recently used bets are kept, and the previous and next bets in the list (following "Only ≥ X x") are fetched ahead, so stepping with ↑↓ and Chain playback rarely wait. Recomputing needs the server: with the server stopped, only the kept bets can be opened, and if the server restarted with a changed game config or code, the status line warns that the bet recomputed differently from its Spin. Player and Snap Spins still return full results. The bet list draws only the rows in view, so it stays fast with 10,000 bets; rows never wrap, and when tags do not fit they are cut with … (hover a row to see them all).
+
+The browser also remembers the last game, the bet count of the last manual Spin, SymbolName / SymbolID, theme, UI language, autoplay, win filters and starting balance; the player stats records live in IndexedDB (see "Player stats").
 
 ## API
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /dev/meta` | Game list: gid, name, logic, bet units, max win, `fixed`, each mode's columns, rows and symbol names, and whether a plugin is injected (`plugin`); plus `max_rounds`, `max_segments`, `max_bet_mult`, whether a theme is injected (`theme`) and the default UI language (`lang`). Board generation, paytable and win evaluation settings are never sent |
-| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds}` → `{seed, betmult, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`; each bet is `{index, bet, win, isend, segments}`, where `segments` holds every cycle's SpinResult |
+| `GET /dev/meta` | Game list: gid, name, logic, bet units, max win, `fixed`, each mode's columns, rows and symbol names, and whether a plugin is injected (`plugin`); plus `max_rounds`, `max_segments`, `max_bet_mult`, whether a theme is injected (`theme`), the default UI language (`lang`) and the default bet count (`rounds`). Board generation, paytable and win evaluation settings are never sent |
+| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds, format}` → `{seed, betmult, format, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`. With `format` omitted or `"full"` (up to 1000 bets), each bet is `{index, bet, win, isend, segments}`, where `segments` holds every cycle's SpinResult. With `"summary"` (up to 10000 bets; Seed input with `first` or `last` only), each bet is `{index, bet, win, isend, fg, cycles, replay, hash}`: `replay` is every cycle's replay input, ready for `/dev/replay`, and `hash` is the result hash |
 | `POST /dev/next` | A player continuation: `{gid, betmode, betmult, cycle, choice, choose_next, cp}` → `{segment}` |
-| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet}` |
+| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet, hash}`; `hash` uses the same method as the summary's `hash`, so the two match when the bet recomputes the same |
 
 - `betmult` defaults to 1; continuations and replays must use cycle 0's value. A bet's wager is bet unit × multiplier.
 - A bet's win is the sum of its cycles' wins; the bet is counted once, from cycle 0. `total_bet`, `total_win` and `rtp` count only finished bets.
@@ -163,6 +166,7 @@ DEV.register(2, {
   badge(idx, ctx) { return ""; },      // small text in a cell's bottom-right corner
   actLabel(act, ctx) { return act.acttype; }, // text for each step on the timeline
   motion(ctx) { return DEV.util.motion(ctx); }, // the board's drop animation, see "Drop animation" below
+  layers: [{ name: "frame", behind: false, z: 0, follow: false, cls(idx, ctx) { return []; }, text(idx, ctx) { return ""; } }], // extra layers in front of or behind the symbols, see "Layers" below
 });
 ```
 
@@ -195,7 +199,7 @@ Every field is optional. `ctx` has:
 UI language: plugins do not have to handle languages. A plugin written in one language works as usual and shows the same text in both. To support both languages:
 
 - `DEV.lang` is the current language (`"en"` or `"zh"`), and `DEV.t({ en, zh })` picks the text for it, falling back to `en`; strings are returned unchanged.
-- The values of `title` and `modes`, and the return values of `panel`, `badge`, `label` and `actLabel`, may be `{ en, zh }` objects, and the common panel picks the language; use `DEV.t` inside functions when building strings.
+- The values of `title` and `modes`, and the return values of `panel`, `badge`, `label`, `actLabel` and a layer's `text`, may be `{ en, zh }` objects, and the common panel picks the language; use `DEV.t` inside functions when building strings.
 - Switching languages redraws the whole panel; plugins need not do anything.
 - If a plugin may run on an older problab without the language switch, start with `const T = DEV.t || ((v) => v.en);` and use `T({ en, zh })`: older versions have no `DEV.t`, and calling it directly would stop the board from drawing.
 
@@ -238,6 +242,41 @@ motion(ctx) {
   return m;
 },
 ```
+
+### Layers
+
+`layers` draws marks in their own elements in front of or behind the symbols. Each layer chooses its side, its order among the layers on that side, and whether it moves with the drop animation. Use a layer that stays in place for marks that belong to a position, so symbols can drop through them: a sticky frame, a locked cell, a position multiplier. Use a layer that follows the cell for decorations that belong to the symbol but must stay above the neighbouring cells sliding past.
+
+```js
+layers: [
+  // behind the symbol and larger than the cell, so only its rim shows; moves with the symbol
+  { name: "halo", behind: true, follow: true, cls: (idx, ctx) => (glowing(ctx, idx) ? ["halo"] : []) },
+  // in front of the symbol and in place: symbols slide through the frame; z 1 puts it over "tag"
+  { name: "frame", z: 1, cls: (idx, ctx) => (framed(ctx).has(idx) ? ["frame"] : []) },
+  // in front of the symbol, moves with it, text in the top-right corner
+  { name: "tag", follow: true, cls: (idx, ctx) => (tagged(ctx, idx) ? ["tag"] : []), text: (idx, ctx) => tagged(ctx, idx) && "x2" },
+],
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Written to each element's `data-layer`; defaults to the layer's index in `layers` |
+| `behind` | `true`: behind the symbols, covered by them. Omitted or `false`: in front of the symbols, covering them, and above the win outlines |
+| `z` | Order among the layers on the same side, higher on top; defaults to 0, and layers with the same `z` stack in `layers` order, later on top. It never moves a layer to the other side of the symbols: the common panel turns it into the actual `z-index` |
+| `follow` | `true`: plays the same drop as its cell (offset, delay, easing and fade-in). Omitted or `false`: never moves |
+| `cls(idx, ctx)` | Classes for this layer at the cell, a string or an array |
+| `text(idx, ctx)` | Text for this layer at the cell, with the same rules as `label`: plain text, `{ en, zh }` allowed, `""`, `null`, `undefined` or `false` for none, and not called in ID mode |
+
+- An element is created only where `cls` returns a class or `text` returns text. It gets the class `layer`, the returned classes, `behind` for a layer behind the symbols and `follow` for a following layer.
+- A layer behind the symbols is the same size as the cell, so the symbol hides it completely. It shows where it reaches past the cell (a negative `inset`, `outline` or `box-shadow`, as in the halo above), where the cell is transparent (empty Z cells, non-existent cells) and through dimmed cells.
+- An element covers its cell exactly (same size and 8 px corners) with its text centred at the symbol font size. It ignores the mouse, so hovering and clicking still reach the cell.
+- Following layers dim with the cells when one win in "Wins this step" is focused (class `dim`); layers that stay in place do not. Cell classes such as `hit`, `changed` and `dim` do not apply to layers.
+- `cls` and `text` are called for every cell, non-existent ones included, on every redraw, so keep them cheap; demo 1 computes its marks once per step.
+- Layer elements come after all cells in `#board`, so `board.children[idx]` is still the cell at `idx`.
+- Style layers in the plugin's `css`, scoped with `body[data-gid="<gid>"]`.
+- A mark that has to stay put no longer needs to be drawn on the cell's `::before` with the drop's offset cancelled by hand: a layer without `follow` does not depend on how the common panel animates cells.
+
+demo 1's plugin shows all three: a halo behind every Wild that moves with it; at the `gravity` step a dashed frame in front stays on each position cleared by the previous step while the remaining symbols slide through it; and each symbol that slides down carries a `↓n` tag with it.
 
 ## Custom colors
 
@@ -379,6 +418,7 @@ code, err := devcli.Run(ctx, devcli.Options{
 	OpenBrowser: true,
 	Output:      os.Stdout, // nil prints no URL
 	Lang:        "zh",      // default UI language: empty or "en" for English, "zh" for Chinese
+	Rounds:      200,       // default bets per Spin: 1–10000, 0 for 50
 })
 ```
 

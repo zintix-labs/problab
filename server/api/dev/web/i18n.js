@@ -53,6 +53,8 @@ const MSG = {
   "status.replayOk": ["History bet #{n} replay (not counted in stats)", "歷史局 #{n} 重播（不計入統計）"],
   "status.replayDiff": ["⚠ History bet #{n} replayed differently from its record: the game config or code may have changed", "⚠ 歷史局 #{n} 的重播結果與紀錄不同：遊戲設定或程式可能改過"],
   "status.replayFail": ["Replay failed: {e}", "重播失敗：{e}"],
+  "status.betFail": ["Failed to load bet #{n}: {e}", "第 {n} 局載入失敗：{e}"],
+  "status.betChanged": ["⚠ Bet #{n} recomputed differently from its Spin: the server may have restarted with a changed game config or code", "⚠ 第 {n} 局重算的結果與 Spin 時不同：伺服器可能重啟過，遊戲設定或程式改過"],
 
   // 說明
   "help.keyboard": ["Keyboard", "鍵盤"],

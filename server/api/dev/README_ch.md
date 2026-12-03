@@ -14,6 +14,7 @@
 make dev   # 等於 go run ./cmd/dev，自動開啟 http://localhost:5808/dev
 go run ./cmd/dev -addr :5810 -open=false   # 換埠號、不開瀏覽器（例如同時開兩個）
 go run ./cmd/dev -lang zh                  # 預設介面語言改成中文
+go run ./cmd/dev -rounds 200               # 每次 Spin 預設 200 局
 ```
 
 Ctrl+C 結束；仍有連線時最多等 5 秒。
@@ -63,7 +64,7 @@ Ctrl+C 結束；仍有連線時最多等 5 秒。
 | 選擇方式 | 選擇類遊戲遇到選擇點時的處理方式：`first`（預設，選位置 0）、`last`（選最後一個位置）、`player`（停在選擇點，由你選） |
 | 輸入 | `Seed` 或 `Snap`，明確指定，後端不從內容判斷 |
 | 值 | Seed：留空自動產生；十進位整數（int64）；`hex:…`；`utf8:…`。不帶前綴的其他字串一律拒絕。Snap：某一段的 `start_b64u` |
-| 局數 | Seed 時 1～1000，超過截為 1000；Snap 與 player 固定 1 |
+| 局數 | Seed 時 1～10000，超過截為 10000；Snap 與 player 固定 1。瀏覽器記住上次手動 Spin 的局數（Seed 輸入、非 player），下次開啟時沿用；還沒 Spin 過時用應用端設定的預設（`svrcfg.SvrCfg.DevRounds`、`devcli.Options.Rounds` 或 `cmd/dev -rounds`，1～10000），都沒設定時是 50。網址帶的 `rounds` 只對那一頁有效，不會記住。從 Snap 或 player 切回來時恢復成這個局數 |
 
 ### Seed 與 Snap
 
@@ -103,7 +104,7 @@ Spin 之後，Spin 按鈕旁會出現「seed」按鈕，按一下複製這批實
 - **歷史局**：最近 10,000 局，由新到舊，欄位是局號、機台、BetMode、FG、押注、贏倍，可以用「只看 ≥ X 倍」篩選（與局列表的篩選分開）。「開新視窗」以回放連結在新分頁重播那一局，「複製連結」複製同一個網址。超過 10,000 局時只刪掉最舊的紀錄，數字與走勢圖仍然涵蓋整個 session；破產發生在保留範圍之前時，只知道落在走勢資料的哪一點，顯示為「第 a～b 局之間」。
 - **歸零**：按兩次（第一次變成確認）清空所有統計與歷史局，重新開始累計。
 
-統計存在瀏覽器的 IndexedDB，重新整理後還在；同一個瀏覽器的所有 dev 分頁共用一份，同時在多個分頁 Spin 時紀錄會交錯。瀏覽器不能用 IndexedDB 時統計停用，其他功能照常。每局存的是整局的回放輸入（每一段的 `start_b64u`，續段另有 `choice`、`choose_next` 與 `cp`）與結果的雜湊，不存盤面，所以 1 萬局只佔幾 MB。走勢資料另外存一份，最多 2048 格，滿了就相鄰兩格合併、每格涵蓋的局數加倍，所以不管玩多少局都只佔幾百 KB；每格記錄結尾的累計值、格內的最高／最低點、最大回撤與最大贏倍，合併後峰谷與回撤不會被抹平。從舊版升級時，走勢資料只能用當時保留的紀錄補出來。改過遊戲設定或程式之後，舊紀錄重播出來的結果可能和紀錄不同，這時狀態列會顯示警告。
+統計存在瀏覽器的 IndexedDB，重新整理後還在；同一個瀏覽器的所有 dev 分頁共用一份，同時在多個分頁 Spin 時紀錄會交錯。瀏覽器不能用 IndexedDB 時統計停用，其他功能照常。每局存的是整局的回放輸入（每一段的 `start_b64u`，續段另有 `choice`、`choose_next` 與 `cp`）與結果的雜湊，不存盤面，所以 1 萬局只佔幾 MB。一般 Seed Spin 的局存後端算的雜湊（`hv: 2`）；player 的局和舊版的紀錄一樣，存瀏覽器從完整結果算的雜湊。重播時依各自的算法比對，舊版的紀錄照常可用。走勢資料另外存一份，最多 2048 格，滿了就相鄰兩格合併、每格涵蓋的局數加倍，所以不管玩多少局都只佔幾百 KB；每格記錄結尾的累計值、格內的最高／最低點、最大回撤與最大贏倍，合併後峰谷與回撤不會被抹平。從舊版升級時，走勢資料只能用當時保留的紀錄補出來。改過遊戲設定或程式之後，舊紀錄重播出來的結果可能和紀錄不同，這時狀態列會顯示警告。
 
 ## 網址參數
 
@@ -119,7 +120,7 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&choose=first&input=seed&valu
 http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<整局回放輸入>&h=<結果雜湊>&n=18&step=3
 ```
 
-`replay` 是每一段回放輸入的 JSON 以 base64url 編碼，`h` 是紀錄當時的結果雜湊（重播結果不同時狀態列警告），`n` 是 session 裡的局號，`step` 選填。從這種連結打開的頁面，「複製連結」也產生同一種網址。
+`replay` 是每一段回放輸入的 JSON 以 base64url 編碼，`h` 是紀錄當時的結果雜湊（重播結果不同時狀態列警告），`hv` 是它的版本（後端算的是 `2`，瀏覽器算的省略），`n` 是 session 裡的局號，`step` 選填。從這種連結打開的頁面，「複製連結」也產生同一種網址。
 
 盤面下方的「複製連結」會把目前這一步組成上面的網址（seed 留空時填入實際使用的 seed），用來回報問題。player 的選擇不在網址裡，所以 player 的局只重現到第 0 段；這種局與 Snap 輸入的多段局，按鈕旁會出現 ⚠，滑鼠移上去看說明。
 
@@ -127,21 +128,23 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<整局回放輸入>&
 
 | 項目 | 限制 |
 | --- | --- |
-| 每次批次的局數 | 1～1000 |
+| 每次批次的局數 | 1～10000（API 的 `format: "full"`：1～1000） |
 | 投注倍數 | 1～100 |
 | 每局的段數 | `problab.DefaultMaxSegments` |
 | 請求內容大小 | 1 MB |
 
-一批的結果整批算完才回傳，只放在瀏覽器記憶體中；瀏覽器另外記住上次選的機台、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
+一批的結果整批算完才回傳，只放在瀏覽器記憶體中。一般的 Seed Spin，瀏覽器只留每局的摘要（贏分、FG、段數、回放輸入與結果雜湊），不論機台多大，每局約一百多 byte，所以任何機台的 1 萬局都只佔約 1.5 MB。換到某一局時，以它的回放輸入向伺服器的 `/dev/replay` 重算，通常幾十毫秒；最近用過的 24 局留著，局列表上的上一局與下一局（依「只看 ≥ X 倍」）會先算好，所以 ↑↓ 換局與連播很少需要等。重算需要伺服器：伺服器關掉時只能開留著的那幾局；伺服器重啟後遊戲設定或程式改過時，狀態列會警告這一局重算的結果與 Spin 時不同。player 與 Snap 的 Spin 仍回傳完整結果。局列表只畫捲到的列，1 萬局也不會變慢；每列不折行，標籤放不下時以 … 截斷（滑鼠移到那一列可以看到全部）。
+
+瀏覽器另外記住上次選的機台、上次手動 Spin 的局數、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
 
 ## API
 
 | 方法與路徑 | 用途 |
 | --- | --- |
-| `GET /dev/meta` | 機台清單：gid、名稱、logic、押注單位、最大贏分、`fixed`、各 mode 的行列數與圖標名稱、是否注入外掛（`plugin`）；另有 `max_rounds`、`max_segments`、`max_bet_mult`，是否注入主題（`theme`），以及預設介面語言（`lang`）。不輸出盤面產生、賠率與中獎判定的設定 |
-| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds}` → `{seed, betmult, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`；每一局是 `{index, bet, win, isend, segments}`，`segments` 是每一段的 SpinResult |
+| `GET /dev/meta` | 機台清單：gid、名稱、logic、押注單位、最大贏分、`fixed`、各 mode 的行列數與圖標名稱、是否注入外掛（`plugin`）；另有 `max_rounds`、`max_segments`、`max_bet_mult`，是否注入主題（`theme`），預設介面語言（`lang`）與預設局數（`rounds`）。不輸出盤面產生、賠率與中獎判定的設定 |
+| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds, format}` → `{seed, betmult, format, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`。`format` 省略或為 `"full"`（最多 1000 局）時，每一局是 `{index, bet, win, isend, segments}`，`segments` 是每一段的 SpinResult；為 `"summary"`（最多 10000 局，只接受 Seed 輸入與 `first`、`last`）時，每一局是 `{index, bet, win, isend, fg, cycles, replay, hash}`：`replay` 是每一段的回放輸入，可以直接送給 `/dev/replay`，`hash` 是結果雜湊 |
 | `POST /dev/next` | player 的續段：`{gid, betmode, betmult, cycle, choice, choose_next, cp}` → `{segment}` |
-| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet}` |
+| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet, hash}`；`hash` 與 summary 的 `hash` 用同一個算法，重算結果相同時兩者一致 |
 
 - `betmult` 省略時為 1；續段與回放必須和第 0 段相同。一局的投注額是押注單位 × 倍數。
 - 一局的贏分是各段贏分的加總；投注只計第 0 段一次。`total_bet`、`total_win`、`rtp` 只計已結束的局。
@@ -163,6 +166,7 @@ DEV.register(2, {
   badge(idx, ctx) { return ""; },      // 格子右下角的小字
   actLabel(act, ctx) { return act.acttype; }, // 時間軸上每一步的文字
   motion(ctx) { return DEV.util.motion(ctx); }, // 盤面的落下動態，見下方「落下動態」
+  layers: [{ name: "frame", behind: false, z: 0, follow: false, cls(idx, ctx) { return []; }, text(idx, ctx) { return ""; } }], // 畫在圖標前面或後面的圖層，見下方「圖層」
 });
 ```
 
@@ -195,7 +199,7 @@ DEV.register(2, {
 介面語言：外掛不需要處理語系，只寫一種語言的外掛照常運作，兩種語言都顯示同一份文字。要支援雙語時：
 
 - `DEV.lang` 是目前的語言（`"en"` 或 `"zh"`），`DEV.t({ en, zh })` 依目前語言取字，缺的語言用 `en`；字串原樣回傳。
-- `title`、`modes` 的值，以及 `panel`、`badge`、`label`、`actLabel` 的回傳值，都可以直接寫成 `{ en, zh }`，公版會依語言取；組字串時在函式裡用 `DEV.t`。
+- `title`、`modes` 的值，以及 `panel`、`badge`、`label`、`actLabel` 與圖層 `text` 的回傳值，都可以直接寫成 `{ en, zh }`，公版會依語言取；組字串時在函式裡用 `DEV.t`。
 - 切換語言時公版會重畫整個畫面，外掛不用自己處理。
 - 外掛可能放到還沒有語言切換的舊版 problab 時，先寫 `const T = DEV.t || ((v) => v.en);` 再用 `T({ en, zh })`；舊版沒有 `DEV.t`，直接呼叫會讓盤面畫不出來。
 
@@ -238,6 +242,41 @@ motion(ctx) {
   return m;
 },
 ```
+
+### 圖層（layers）
+
+`layers` 把標示畫在圖標前面或後面的獨立元素裡，每一層自己決定在哪一側、在同一側各層之間的順序，以及要不要跟著落下動態移動。屬於「位置」的標示用固定不動的層，圖標可以從中間落過去，例如黏住的框、鎖定的格子、位置倍數；屬於「圖標」、但必須蓋在旁邊滑過的格子上面的裝飾，用跟著格子移動的層。
+
+```js
+layers: [
+  // 圖標後面、比格子大一圈，只露出外圈；跟著圖標移動
+  { name: "halo", behind: true, follow: true, cls: (idx, ctx) => (glowing(ctx, idx) ? ["halo"] : []) },
+  // 圖標前面、固定在原位：圖標從框裡滑過；z 1 讓它疊在 tag 上面
+  { name: "frame", z: 1, cls: (idx, ctx) => (framed(ctx).has(idx) ? ["frame"] : []) },
+  // 圖標前面、跟著圖標移動，文字放在右上角
+  { name: "tag", follow: true, cls: (idx, ctx) => (tagged(ctx, idx) ? ["tag"] : []), text: (idx, ctx) => tagged(ctx, idx) && "x2" },
+],
+```
+
+| 欄位 | 意思 |
+| --- | --- |
+| `name` | 寫在每個元素的 `data-layer`；省略時是這一層在 `layers` 裡的索引 |
+| `behind` | `true`：在圖標後面，會被圖標蓋住。省略或 `false`：在圖標前面，蓋住圖標，也在中獎框之上 |
+| `z` | 同一側各層之間的順序，大的在上；預設 0，`z` 相同時依 `layers` 的順序，後面的在上。`z` 不會把層移到圖標的另一側：實際的 `z-index` 由公版換算 |
+| `follow` | `true`：和所屬的格子播同一段落下（位移、延遲、曲線與淡入）。省略或 `false`：永遠不動 |
+| `cls(idx, ctx)` | 這一層在這一格要加的 class，字串或陣列 |
+| `text(idx, ctx)` | 這一層在這一格的文字，規則和 `label` 相同：純文字、可以是 `{ en, zh }`、回傳 `""`、`null`、`undefined`、`false` 代表沒有，ID 模式不呼叫 |
+
+- `cls` 有回傳 class 或 `text` 有回傳文字的格子才會產生元素。元素帶 `layer`、回傳的 class，圖標後面的層加 `behind`，跟隨的層加 `follow`。
+- 圖標後面的層和格子一樣大，會被圖標完全蓋住。看得到的地方是：超出格子的部分（負的 `inset`、`outline` 或 `box-shadow`，如上面的光暈）、格子透明的地方（Z 系列空格、不存在的格子），以及變暗的格子底下。
+- 元素剛好蓋住所屬的格子（同大小、8 px 圓角），文字置中、字級同圖標。元素不接收滑鼠，移上去和點擊照樣作用在格子上。
+- 「Wins this step」聚焦單一筆中獎時，跟隨的層和格子一起變暗（class `dim`），固定的層不變。格子的 `hit`、`changed`、`dim` 等 class 不會套到層上。
+- 每次重畫都會對每一格（含不存在的格子）呼叫 `cls` 與 `text`，請保持輕量；demo 1 每一步只算一次標示。
+- 層的元素接在 `#board` 所有格子後面，`board.children[idx]` 仍是第 `idx` 格。
+- 層的樣式寫在外掛的 `css`，以 `body[data-gid="<gid>"]` 限定範圍。
+- 要固定在原位的標示，不必再畫在格子的 `::before`、自己抵銷落下的位移：不給 `follow` 的層不依賴公版怎麼播格子的動態。
+
+demo 1 的外掛三種都用到：每個 Wild 後面墊一圈跟著移動的光暈；`gravity` 這一步，上一步消掉的位置在圖標前面留著虛線框，剩下的圖標從框裡滑過；往下滑的圖標帶著 `↓n` 標示一起移動。
 
 ## 自訂配色
 
@@ -379,6 +418,7 @@ code, err := devcli.Run(ctx, devcli.Options{
 	OpenBrowser: true,
 	Output:      os.Stdout, // nil 時不印網址
 	Lang:        "zh",      // 預設介面語言：空字串或 "en" 是英文，"zh" 是中文
+	Rounds:      200,       // 每次 Spin 的預設局數：1～10000，0 是 50
 })
 ```
 

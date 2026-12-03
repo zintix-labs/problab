@@ -200,12 +200,19 @@ kbd {
 
 /* ---------- 局列表 ---------- */
 #results-panel { position: relative; }
-.results { list-style: none; margin: 0; padding: 0; }
+/* 局列表只畫捲到的列（common.js 的 renderResultRows）：列表撐出全部列的高度，每列以絕對位置放在第 k 列。
+   每列一樣高：--row-h 是 common.js 的 measureRow 以一列樣本量出的單行高度（字級、內距改了會跟著變），
+   量到之前用 32px */
+.results { list-style: none; margin: 0; padding: 0; position: relative; }
 .results li {
-  display: flex; justify-content: space-between; gap: 6px;
+  position: absolute; left: 0; right: 0; height: var(--row-h, 32px); box-sizing: border-box;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 5px 8px; border-radius: 6px; cursor: pointer; font-variant-numeric: tabular-nums;
   transition: background-color .12s;
 }
+/* 列高固定，不折行：贏分完整顯示，局號與標籤放不下時以 … 截斷（滑鼠提示有完整內容） */
+.results li > span { white-space: nowrap; }
+.results li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .results li:hover { background: var(--muted-bg); }
 .results li.active { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .tag {
@@ -233,7 +240,17 @@ kbd {
 .board {
   display: grid; gap: 5px; justify-self: center;
   padding: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  /* layer 以 grid-area 對齊格子、絕對定位，需要盤面當定位基準；isolate 讓 z 為負的 layer 在格子下面、盤面底色上面 */
+  position: relative; isolation: isolate;
 }
+/* 外掛 layers 的元素（common.js 的 layerCells）：大小與圓角同格子，文字置中、字級同圖標；
+   滑鼠與點擊穿透到下面的格子。z-index 由 common.js 依 behind 與 z 換算後寫在元素上 */
+.layer {
+  position: absolute; inset: 0; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; font-weight: 700; font-size: calc(var(--cell, 64px) * 0.28);
+}
+.layer.dim { opacity: .3; }
 .cell {
   position: relative;
   width: var(--cell, 64px); height: var(--cell, 64px);

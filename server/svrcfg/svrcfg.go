@@ -68,6 +68,10 @@ const (
 	ModePanel
 )
 
+// DevMaxRounds is the most bets one ProbLab Dev Spin runs; larger requests are
+// clamped to it, and SvrCfg.DevRounds must not exceed it.
+const DevMaxRounds = 10000
+
 type SvrCfg struct {
 	Log         *slog.Logger
 	SlotBufSize int
@@ -82,6 +86,10 @@ type SvrCfg struct {
 	// when empty) or "zh" (Traditional Chinese). A language the user picks in
 	// the panel is remembered by the browser and takes precedence.
 	DevLang string
+	// DevRounds is the ProbLab Dev panel's default number of bets per Spin:
+	// 1 to DevMaxRounds, or 0 for 50. The count of the user's last Spin is
+	// remembered by the browser and takes precedence.
+	DevRounds int
 }
 
 func (sc *SvrCfg) Vaild() error {
@@ -103,6 +111,9 @@ func (sc *SvrCfg) Vaild() error {
 	}
 	if sc.DevLang != "" && sc.DevLang != "en" && sc.DevLang != "zh" {
 		return errs.NewFatal(fmt.Sprintf("invalid DevLang %q: use \"en\" or \"zh\"", sc.DevLang))
+	}
+	if sc.DevRounds < 0 || sc.DevRounds > DevMaxRounds {
+		return errs.NewFatal(fmt.Sprintf("invalid DevRounds %d: use 1 to %d, or 0 for the default", sc.DevRounds, DevMaxRounds))
 	}
 	return nil
 }

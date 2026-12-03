@@ -125,8 +125,18 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// replayInput 依原局每一段的結果組出回放輸入：續段的 choose_next 與 cp 取自上一段。
-func replayInput(b bet) []map[string]any {
+// normJSON 把 v 序列化後解回 any 再序列化：物件的鍵一律依字母排序，比對內容時不受欄位順序影響。
+func normJSON(t *testing.T, v any) string {
+	t.Helper()
+	var x any
+	if err := json.Unmarshal([]byte(mustJSON(t, v)), &x); err != nil {
+		t.Fatal(err)
+	}
+	return mustJSON(t, x)
+}
+
+// replayOf 依原局每一段的結果組出回放輸入：續段的 choose_next 與 cp 取自上一段。
+func replayOf(b bet) []map[string]any {
 	segs := make([]map[string]any, len(b.Segments))
 	for i, s := range b.Segments {
 		in := map[string]any{"start_b64u": s.State.StartCoreSnapB64U, "cycle": i}
@@ -268,8 +278,14 @@ func TestSpinTotalsSumSegments(t *testing.T) {
 func TestSpinRoundsClamp(t *testing.T) {
 	ts := newServer(t, demoLab(t))
 	resp := spin(t, ts, seedReq(0, "first", "1", 1500))
-	if resp.Rounds != maxRounds || len(resp.Bets) != maxRounds || !resp.Clamped || resp.RequestedRounds != 1500 {
-		t.Fatalf("rounds %d bets %d clamped %v", resp.Rounds, len(resp.Bets), resp.Clamped)
+	if resp.Rounds != fullRounds || len(resp.Bets) != fullRounds || !resp.Clamped || resp.RequestedRounds != 1500 || resp.Format != "full" {
+		t.Fatalf("rounds %d bets %d clamped %v format %q", resp.Rounds, len(resp.Bets), resp.Clamped, resp.Format)
+	}
+	req := seedReq(0, "first", "1", maxRounds+500)
+	req["format"] = "summary"
+	resp = spin(t, ts, req)
+	if resp.Rounds != maxRounds || len(resp.Bets) != maxRounds || !resp.Clamped || resp.Format != "summary" {
+		t.Fatalf("summary: rounds %d bets %d clamped %v format %q", resp.Rounds, len(resp.Bets), resp.Clamped, resp.Format)
 	}
 	resp = spin(t, ts, seedReq(0, "first", "1", 0))
 	if resp.Rounds != 1 || resp.Clamped {
@@ -283,6 +299,85 @@ func TestSpinRoundsClamp(t *testing.T) {
 	resp = spin(t, ts, map[string]any{"gid": 2, "betmode": 0, "choose": "first", "input": "snap", "value": snap, "rounds": 50})
 	if resp.Rounds != 1 || len(resp.Bets) != 1 || resp.Seed != "" {
 		t.Fatalf("snap => rounds %d seed %q", resp.Rounds, resp.Seed)
+	}
+}
+
+// summary 格式與 full 格式是同一批局：總計相同；每局的摘要與完整結果一致，回放輸入原樣送給
+// /dev/replay 會重算出同一局，回應的雜湊與摘要的雜湊相同。含選擇類遊戲的續段與 optimal 抽庫。
+func TestSummaryMatchesFullAndReplay(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lab  *problab.Problab
+		gid  int
+	}{
+		{"demo_1 cascade", demoLab(t), 1},
+		{"demo_2 choice", demoLab(t), 2},
+		{"demo_0 optimal", optimalNormalLab(t), 0},
+		{"demo_3 optimal entries", optimalEntryLab(t), 3},
+	} {
+		ts := newServer(t, c.lab)
+		for _, choose := range []string{"first", "last"} {
+			full := spin(t, ts, seedReq(c.gid, choose, "17", 120))
+			req := seedReq(c.gid, choose, "17", 120)
+			req["format"] = "summary"
+			sum := spin(t, ts, req)
+			if sum.Format != "summary" || sum.TotalBet != full.TotalBet || sum.TotalWin != full.TotalWin || sum.RTP != full.RTP || len(sum.Bets) != len(full.Bets) {
+				t.Fatalf("%s %s: summary %+v differs from full totals %d/%d", c.name, choose, sum, full.TotalBet, full.TotalWin)
+			}
+			fg, multi := 0, 0
+			for i, s := range sum.Bets {
+				f := full.Bets[i]
+				wantFG := false
+				for _, seg := range f.Segments {
+					wantFG = wantFG || len(seg.GameModes) > 1
+				}
+				if wantFG {
+					fg++
+				}
+				if s.Cycles > 1 {
+					multi++
+				}
+				if s.Segments != nil || s.Index != f.Index || s.Bet != f.Bet || s.Win != f.Win || s.IsEnd != f.IsEnd ||
+					s.Cycles != len(f.Segments) || s.FG != wantFG || len(s.Hash) != 16 || normJSON(t, s.Replay) != normJSON(t, replayOf(f)) {
+					t.Fatalf("%s %s bet %d: summary %s does not match the full bet", c.name, choose, s.Index, mustJSON(t, s))
+				}
+				code, raw := post(t, ts, "/dev/replay", map[string]any{"gid": c.gid, "betmode": 0, "segments": s.Replay})
+				if code != http.StatusOK {
+					t.Fatalf("%s %s bet %d: replay status %d body %s", c.name, choose, s.Index, code, raw)
+				}
+				var got replayResponse
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				// 雜湊是伺服器以原始結構序列化算的；測試這邊的結果是從 JSON 解回來的（ext 變成 map，
+				// 鍵的順序不同），所以不在這裡重算，只比對重算回傳的雜湊與摘要的雜湊
+				if got.Hash != s.Hash || mustJSON(t, got.Bet.Segments) != mustJSON(t, f.Segments) {
+					t.Fatalf("%s %s bet %d: replay hash %s want %s", c.name, choose, s.Index, got.Hash, s.Hash)
+				}
+			}
+			// 一般遊戲要碰到 FG；選擇類遊戲的 FG 在續段裡（每段一個 game mode），要碰到多段的局
+			if fg == 0 && multi == 0 {
+				t.Fatalf("%s %s: no FG or multi-cycle bet exercised", c.name, choose)
+			}
+		}
+	}
+}
+
+// format 只接受 full、summary；summary 要靠回放輸入重算，player 與 snap 不能用。
+func TestSpinFormatValidation(t *testing.T) {
+	ts := newServer(t, demoLab(t))
+	snap := spin(t, ts, seedReq(0, "first", "1", 1)).Bets[0].Segments[0].State.StartCoreSnapB64U
+	for name, req := range map[string]map[string]any{
+		"unknown": {"gid": 0, "betmode": 0, "choose": "first", "input": "seed", "value": "1", "rounds": 5, "format": "packed"},
+		"player":  {"gid": 2, "betmode": 0, "choose": "player", "input": "seed", "value": "1", "rounds": 1, "format": "summary"},
+		"snap":    {"gid": 0, "betmode": 0, "choose": "first", "input": "snap", "value": snap, "rounds": 1, "format": "summary"},
+	} {
+		if code, raw := post(t, ts, "/dev/spin", req); code != http.StatusBadRequest {
+			t.Fatalf("%s: status %d body %s", name, code, raw)
+		}
+	}
+	if resp := spin(t, ts, map[string]any{"gid": 0, "betmode": 0, "choose": "first", "input": "seed", "value": "1", "rounds": 3, "format": "full"}); resp.Format != "full" || len(resp.Bets[0].Segments) == 0 {
+		t.Fatalf("format full: %+v", resp)
 	}
 }
 
@@ -373,7 +468,7 @@ func TestReplayReproducesWholeBet(t *testing.T) {
 					continue
 				}
 				multi++
-				code, raw := post(t, ts, "/dev/replay", map[string]any{"gid": c.gid, "betmode": 0, "segments": replayInput(b)})
+				code, raw := post(t, ts, "/dev/replay", map[string]any{"gid": c.gid, "betmode": 0, "segments": replayOf(b)})
 				if code != http.StatusOK {
 					t.Fatalf("%s %s bet %d: status %d body %s", c.name, choose, b.Index, code, raw)
 				}
@@ -433,7 +528,7 @@ func TestBetMultScalesBet(t *testing.T) {
 			continue
 		}
 		multi++
-		code, raw := post(t, ts, "/dev/replay", map[string]any{"gid": 2, "betmode": 0, "betmult": 3, "segments": replayInput(b)})
+		code, raw := post(t, ts, "/dev/replay", map[string]any{"gid": 2, "betmode": 0, "betmult": 3, "segments": replayOf(b)})
 		if code != http.StatusOK {
 			t.Fatalf("replay bet %d: status %d body %s", b.Index, code, raw)
 		}
@@ -527,12 +622,12 @@ func TestMetaFieldWhitelist(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := func(m map[string]any) string { return strings.Join(slices.Sorted(maps.Keys(m)), ",") }
-	if got := keys(meta); got != "games,lang,max_bet_mult,max_rounds,max_segments,theme" {
+	if got := keys(meta); got != "games,lang,max_bet_mult,max_rounds,max_segments,rounds,theme" {
 		t.Fatalf("top-level keys %s", got)
 	}
 	games := meta["games"].([]any)
 	if len(games) != 4 || meta["max_rounds"].(float64) != maxRounds || meta["max_segments"].(float64) != problab.DefaultMaxSegments ||
-		meta["max_bet_mult"].(float64) != maxBetMult || meta["theme"] != false || meta["lang"] != "en" {
+		meta["max_bet_mult"].(float64) != maxBetMult || meta["theme"] != false || meta["lang"] != "en" || meta["rounds"].(float64) != devRounds {
 		t.Fatalf("meta %v", meta)
 	}
 	for _, g := range games {
@@ -609,5 +704,36 @@ func TestMetaDefaultLang(t *testing.T) {
 	}
 	if err := (&svrcfg.SvrCfg{Problab: lab, DevLang: "zh-TW"}).Vaild(); err == nil {
 		t.Fatal("DevLang zh-TW accepted")
+	}
+}
+
+// DevRounds 是面板的預設局數，經 /dev/meta 的 rounds 傳給前端；0 是預設的 50，其他值須在 1～maxRounds。
+func TestMetaDefaultRounds(t *testing.T) {
+	lab := demoLab(t)
+	rt := &testRouter{r: chi.NewRouter()}
+	Register(rt, &svrcfg.SvrCfg{Problab: lab, Mode: svrcfg.ModeDev, DevRounds: 300})
+	ts := httptest.NewServer(rt.r)
+	t.Cleanup(ts.Close)
+	res, err := ts.Client().Get(ts.URL + "/dev/meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var meta metaResponse
+	if err := json.NewDecoder(res.Body).Decode(&meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Rounds != 300 {
+		t.Fatalf("rounds %d, want 300", meta.Rounds)
+	}
+	for _, n := range []int{0, 1, maxRounds} {
+		if err := (&svrcfg.SvrCfg{Problab: lab, DevRounds: n}).Vaild(); err != nil {
+			t.Fatalf("DevRounds %d: %v", n, err)
+		}
+	}
+	for _, n := range []int{-1, maxRounds + 1} {
+		if err := (&svrcfg.SvrCfg{Problab: lab, DevRounds: n}).Vaild(); err == nil {
+			t.Fatalf("DevRounds %d accepted", n)
+		}
 	}
 }
