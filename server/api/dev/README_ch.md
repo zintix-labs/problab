@@ -14,6 +14,7 @@
 make dev   # 等於 go run ./cmd/dev，自動開啟 http://localhost:5808/dev
 go run ./cmd/dev -addr :5810 -open=false   # 換埠號、不開瀏覽器（例如同時開兩個）
 go run ./cmd/dev -lang zh                  # 預設介面語言改成中文
+go run ./cmd/dev -rounds 200               # 每次 Spin 預設 200 局
 ```
 
 Ctrl+C 結束；仍有連線時最多等 5 秒。
@@ -63,7 +64,7 @@ Ctrl+C 結束；仍有連線時最多等 5 秒。
 | 選擇方式 | 選擇類遊戲遇到選擇點時的處理方式：`first`（預設，選位置 0）、`last`（選最後一個位置）、`player`（停在選擇點，由你選） |
 | 輸入 | `Seed` 或 `Snap`，明確指定，後端不從內容判斷 |
 | 值 | Seed：留空自動產生；十進位整數（int64）；`hex:…`；`utf8:…`。不帶前綴的其他字串一律拒絕。Snap：某一段的 `start_b64u` |
-| 局數 | Seed 時 1～1000，超過截為 1000；Snap 與 player 固定 1 |
+| 局數 | Seed 時 1～1000，超過截為 1000；Snap 與 player 固定 1。瀏覽器記住上次手動 Spin 的局數（Seed 輸入、非 player），下次開啟時沿用；還沒 Spin 過時用應用端設定的預設（`svrcfg.SvrCfg.DevRounds`、`devcli.Options.Rounds` 或 `cmd/dev -rounds`，1～1000），都沒設定時是 50。網址帶的 `rounds` 只對那一頁有效，不會記住。從 Snap 或 player 切回來時恢復成這個局數 |
 
 ### Seed 與 Snap
 
@@ -132,13 +133,13 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<整局回放輸入>&
 | 每局的段數 | `problab.DefaultMaxSegments` |
 | 請求內容大小 | 1 MB |
 
-一批的結果整批算完才回傳，只放在瀏覽器記憶體中；瀏覽器另外記住上次選的機台、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
+一批的結果整批算完才回傳，只放在瀏覽器記憶體中；瀏覽器另外記住上次選的機台、上次手動 Spin 的局數、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
 
 ## API
 
 | 方法與路徑 | 用途 |
 | --- | --- |
-| `GET /dev/meta` | 機台清單：gid、名稱、logic、押注單位、最大贏分、`fixed`、各 mode 的行列數與圖標名稱、是否注入外掛（`plugin`）；另有 `max_rounds`、`max_segments`、`max_bet_mult`，是否注入主題（`theme`），以及預設介面語言（`lang`）。不輸出盤面產生、賠率與中獎判定的設定 |
+| `GET /dev/meta` | 機台清單：gid、名稱、logic、押注單位、最大贏分、`fixed`、各 mode 的行列數與圖標名稱、是否注入外掛（`plugin`）；另有 `max_rounds`、`max_segments`、`max_bet_mult`，是否注入主題（`theme`），預設介面語言（`lang`）與預設局數（`rounds`）。不輸出盤面產生、賠率與中獎判定的設定 |
 | `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds}` → `{seed, betmult, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`；每一局是 `{index, bet, win, isend, segments}`，`segments` 是每一段的 SpinResult |
 | `POST /dev/next` | player 的續段：`{gid, betmode, betmult, cycle, choice, choose_next, cp}` → `{segment}` |
 | `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet}` |
@@ -415,6 +416,7 @@ code, err := devcli.Run(ctx, devcli.Options{
 	OpenBrowser: true,
 	Output:      os.Stdout, // nil 時不印網址
 	Lang:        "zh",      // 預設介面語言：空字串或 "en" 是英文，"zh" 是中文
+	Rounds:      200,       // 每次 Spin 的預設局數：1～1000，0 是 50
 })
 ```
 

@@ -527,12 +527,12 @@ func TestMetaFieldWhitelist(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := func(m map[string]any) string { return strings.Join(slices.Sorted(maps.Keys(m)), ",") }
-	if got := keys(meta); got != "games,lang,max_bet_mult,max_rounds,max_segments,theme" {
+	if got := keys(meta); got != "games,lang,max_bet_mult,max_rounds,max_segments,rounds,theme" {
 		t.Fatalf("top-level keys %s", got)
 	}
 	games := meta["games"].([]any)
 	if len(games) != 4 || meta["max_rounds"].(float64) != maxRounds || meta["max_segments"].(float64) != problab.DefaultMaxSegments ||
-		meta["max_bet_mult"].(float64) != maxBetMult || meta["theme"] != false || meta["lang"] != "en" {
+		meta["max_bet_mult"].(float64) != maxBetMult || meta["theme"] != false || meta["lang"] != "en" || meta["rounds"].(float64) != devRounds {
 		t.Fatalf("meta %v", meta)
 	}
 	for _, g := range games {
@@ -609,5 +609,36 @@ func TestMetaDefaultLang(t *testing.T) {
 	}
 	if err := (&svrcfg.SvrCfg{Problab: lab, DevLang: "zh-TW"}).Vaild(); err == nil {
 		t.Fatal("DevLang zh-TW accepted")
+	}
+}
+
+// DevRounds 是面板的預設局數，經 /dev/meta 的 rounds 傳給前端；0 是預設的 50，其他值須在 1～maxRounds。
+func TestMetaDefaultRounds(t *testing.T) {
+	lab := demoLab(t)
+	rt := &testRouter{r: chi.NewRouter()}
+	Register(rt, &svrcfg.SvrCfg{Problab: lab, Mode: svrcfg.ModeDev, DevRounds: 300})
+	ts := httptest.NewServer(rt.r)
+	t.Cleanup(ts.Close)
+	res, err := ts.Client().Get(ts.URL + "/dev/meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var meta metaResponse
+	if err := json.NewDecoder(res.Body).Decode(&meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Rounds != 300 {
+		t.Fatalf("rounds %d, want 300", meta.Rounds)
+	}
+	for _, n := range []int{0, 1, maxRounds} {
+		if err := (&svrcfg.SvrCfg{Problab: lab, DevRounds: n}).Vaild(); err != nil {
+			t.Fatalf("DevRounds %d: %v", n, err)
+		}
+	}
+	for _, n := range []int{-1, maxRounds + 1} {
+		if err := (&svrcfg.SvrCfg{Problab: lab, DevRounds: n}).Vaild(); err == nil {
+			t.Fatalf("DevRounds %d accepted", n)
+		}
 	}
 }

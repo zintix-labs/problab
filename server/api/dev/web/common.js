@@ -91,7 +91,7 @@ async function api(path, body) {
   return res.json();
 }
 
-// 瀏覽器儲存只記住上次選的機台、圖標的 Name／ID、主題、介面語言、自動播放、局列表與歷史局的贏倍篩選、起始資金；無法使用時照常運作。
+// 瀏覽器儲存只記住上次選的機台、上次手動 Spin 的局數、圖標的 Name／ID、主題、介面語言、自動播放、局列表與歷史局的贏倍篩選、起始資金；無法使用時照常運作。
 // 玩家統計的紀錄另外存在 IndexedDB（stats.js）
 function remember(key, value) {
   try {
@@ -157,6 +157,7 @@ async function init() {
     document.querySelector('link[href="app.css"]').after(link);
   }
   $("rounds").max = state.meta.max_rounds;
+  $("rounds").value = preferredRounds(); // 網址帶 rounds 時下面再蓋過
   $("betmult").max = state.meta.max_bet_mult;
   const sel = $("game");
   sel.innerHTML = state.games.map((g, i) => `<option value="${i}">${g.gid} ${esc(g.name)}</option>`).join("");
@@ -272,11 +273,20 @@ function selectGame() {
   render();
 }
 
-// Snap 與 player 一律只跑 1 局
+// 局數的預設：瀏覽器記住的上次手動 Spin 局數優先，其次是應用端設定的預設（/dev/meta 的 rounds）
+function preferredRounds() {
+  const n = Math.trunc(Number(remember("dev.rounds")));
+  if (n >= 1 && n <= state.meta.max_rounds) return n;
+  return state.meta.rounds || 50;
+}
+
+// Snap 與 player 一律只跑 1 局；切回 Seed 的一般選擇時恢復成預設局數
 function syncInputs() {
   const single = $("input").value === "snap" || $("choose").value === "player";
+  const was = $("rounds").disabled;
   $("rounds").disabled = single;
   if (single) $("rounds").value = 1;
+  else if (was) $("rounds").value = preferredRounds();
   $("value").placeholder = t($("input").value === "snap" ? "bar.value.snap" : "bar.value.seed");
 }
 
@@ -326,6 +336,11 @@ async function spin(opts = {}) {
     if (!opts.fromLink && req.input === "seed") {
       state.bets.forEach((b) => (b.record = true));
       statsAddEnded(state.bets);
+      // 記住這批實際跑的局數（超過上限時是截斷後的值），下次開啟面板沿用；player 一律 1 局，不記
+      if (req.choose !== "player") {
+        remember("dev.rounds", String(rep.rounds));
+        $("rounds").value = rep.rounds;
+      }
     }
     // 實際使用的 seed 不寫在狀態列，改由「seed」按鈕複製
     $("seed-copy").dataset.seed = rep.input === "seed" ? rep.seed : "";

@@ -56,7 +56,7 @@ func TestInjectionAndArguments(t *testing.T) {
 		t.Fatal(code, err)
 	}
 	pLab = func() (*problab.Problab, error) { t.Fatal("Lab built before arguments were checked"); return nil, nil }
-	for _, args := range [][]string{{"-config", "x"}, {"extra"}} {
+	for _, args := range [][]string{{"-config", "x"}, {"extra"}, {"-rounds", "x"}} {
 		if code, err := run(args, nil); code != 1 || err == nil {
 			t.Fatal(args, code, err)
 		}

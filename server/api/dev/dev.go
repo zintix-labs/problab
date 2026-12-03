@@ -40,9 +40,10 @@ import (
 )
 
 const (
-	maxRounds   = 1000    // 一次批次的局數上限，超過時截斷
-	maxBetMult  = 100     // 投注倍數上限
-	maxBodySize = 1 << 20 // 請求內容上限；續段與回放的請求帶有前端送回的 cp
+	maxRounds   = svrcfg.DevMaxRounds // 一次批次的局數上限，超過時截斷
+	devRounds   = 50                  // 應用端沒設定 SvrCfg.DevRounds 時的預設局數
+	maxBetMult  = 100                 // 投注倍數上限
+	maxBodySize = 1 << 20             // 請求內容上限；續段與回放的請求帶有前端送回的 cp
 )
 
 // Register 註冊 ProbLab Dev 的頁面與 API：
@@ -67,7 +68,7 @@ func devMeta(cfg *svrcfg.SvrCfg) http.HandlerFunc {
 			httperr.Errs(w, err)
 			return
 		}
-		meta, err := buildMeta(pb, cfg.DevGames, cfg.DevLang)
+		meta, err := buildMeta(pb, cfg)
 		if err != nil {
 			httperr.Errs(w, err)
 			return

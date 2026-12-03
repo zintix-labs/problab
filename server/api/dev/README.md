@@ -14,6 +14,7 @@ In this document a "cycle" is the result of one `Machine.Spin` call (one SpinRes
 make dev   # same as go run ./cmd/dev; opens http://localhost:5808/dev
 go run ./cmd/dev -addr :5810 -open=false   # another port, no browser (e.g. to run two at once)
 go run ./cmd/dev -lang zh                  # Chinese as the default UI language
+go run ./cmd/dev -rounds 200               # 200 bets per Spin by default
 ```
 
 Press Ctrl+C to stop; open connections get up to 5 seconds.
@@ -63,7 +64,7 @@ The SymbolName / SymbolID button under the board (or I) chooses whether cells an
 | Choice | What a choice game does at a choice point: `first` (default, position 0), `last` (the last position) or `player` (stop at the choice point and let you pick) |
 | Input | `Seed` or `Snap`, stated explicitly; the backend never guesses from the value |
 | Value | Seed: blank for an automatic seed, a decimal integer (int64), `hex:…` or `utf8:…`; any other string without a prefix is rejected. Snap: a cycle's `start_b64u` |
-| Bets | 1–1000 for Seed (larger values are clamped to 1000); always 1 for Snap and player |
+| Bets | 1–1000 for Seed (larger values are clamped to 1000); always 1 for Snap and player. The browser remembers the count of your last manual Spin (Seed input, not player) and starts with it next time; until then it uses the application's default (`svrcfg.SvrCfg.DevRounds`, `devcli.Options.Rounds` or `cmd/dev -rounds`, 1–1000), or 50 when none is set. A `rounds` in the URL wins for that page and is not remembered. Leaving Snap or player restores this count |
 
 ### Seed and Snap
 
@@ -132,13 +133,13 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<replay input>&h=<res
 | Cycles per bet | `problab.DefaultMaxSegments` |
 | Request body size | 1 MB |
 
-A batch is returned only once it is fully computed and lives only in browser memory. The browser also remembers the last game, SymbolName / SymbolID, theme, UI language, autoplay, win filters and starting balance; the player stats records live in IndexedDB (see "Player stats").
+A batch is returned only once it is fully computed and lives only in browser memory. The browser also remembers the last game, the bet count of the last manual Spin, SymbolName / SymbolID, theme, UI language, autoplay, win filters and starting balance; the player stats records live in IndexedDB (see "Player stats").
 
 ## API
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /dev/meta` | Game list: gid, name, logic, bet units, max win, `fixed`, each mode's columns, rows and symbol names, and whether a plugin is injected (`plugin`); plus `max_rounds`, `max_segments`, `max_bet_mult`, whether a theme is injected (`theme`) and the default UI language (`lang`). Board generation, paytable and win evaluation settings are never sent |
+| `GET /dev/meta` | Game list: gid, name, logic, bet units, max win, `fixed`, each mode's columns, rows and symbol names, and whether a plugin is injected (`plugin`); plus `max_rounds`, `max_segments`, `max_bet_mult`, whether a theme is injected (`theme`) the default UI language (`lang`) and the default bet count (`rounds`). Board generation, paytable and win evaluation settings are never sent |
 | `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds}` → `{seed, betmult, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`; each bet is `{index, bet, win, isend, segments}`, where `segments` holds every cycle's SpinResult |
 | `POST /dev/next` | A player continuation: `{gid, betmode, betmult, cycle, choice, choose_next, cp}` → `{segment}` |
 | `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet}` |
@@ -415,6 +416,7 @@ code, err := devcli.Run(ctx, devcli.Options{
 	OpenBrowser: true,
 	Output:      os.Stdout, // nil prints no URL
 	Lang:        "zh",      // default UI language: empty or "en" for English, "zh" for Chinese
+	Rounds:      200,       // default bets per Spin: 1–1000, 0 for 50
 })
 ```
 
