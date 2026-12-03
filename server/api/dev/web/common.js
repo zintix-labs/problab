@@ -66,6 +66,7 @@ const state = {
   playSeq: 0,        // 播放的序號：halt 時遞增；連播等下一局重算回來時播放已停就不再接著播
   rows: [],          // 局列表篩選後看得到的局（state.bets 的索引，由小到大）；實際只畫捲到的列
   rowKey: null,      // 局列表上次畫的範圍與當時的局，沒變就不重畫
+  rowH: 0,           // 局列表每列的高度（px），由 measureRow 量出；0 表示還沒量
 };
 
 // summary 的局留著完整結果的局數；再舊的丟掉，之後換到時再重算（每局幾毫秒到幾十毫秒）
@@ -176,8 +177,11 @@ async function init() {
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = "games/theme.css";
+    link.onload = refitRows; // 主題可能改了字級，列高跟著變
     document.querySelector('link[href="app.css"]').after(link);
   }
+  // 字型載入完成前量到的是替代字型的高度，載入後再量一次
+  if (document.fonts) document.fonts.ready.then(refitRows);
   $("rounds").max = state.meta.max_rounds;
   $("rounds").value = preferredRounds(); // 網址帶 rounds 時下面再蓋過
   $("betmult").max = state.meta.max_bet_mult;
@@ -257,7 +261,7 @@ async function init() {
   document.addEventListener("keydown", onKey);
   window.addEventListener("resize", () => {
     renderBoard(context());
-    renderResultRows();
+    refitRows();
   });
   // 局列表捲動時換畫捲到的列；同一個影格裡的多次捲動只畫一次
   let rowFrame = 0;
@@ -920,8 +924,8 @@ async function copy(text, btn) {
 
 // 局列表最多上萬局，只畫捲到的那幾十列：上萬列的 DOM 會讓每個影格都變慢（實測 10000 列時一個影格
 // 80～270 ms），換局、播放與請求都跟著卡。列表撐出全部列的高度，每列以絕對位置放在第 k 列。
-// ROW_H 與 app.css 的 .results li 高度相同；ROW_PAD 是畫面上下多畫的列數，捲動時不露白
-const ROW_H = 32;
+// 每列高度相同，由 measureRow 從實際樣式量出（state.rowH），不寫死：theme.css 或外掛改了字級、內距時跟著變。
+// ROW_PAD 是畫面上下多畫的列數，捲動時不露白
 const ROW_PAD = 10;
 
 // 篩選後看得到的局（state.bets 的索引，由小到大）只在 Spin、篩選與 player 選擇後重算；切換局只重畫捲到的列
@@ -929,9 +933,40 @@ function renderResults() {
   const visible = betVisible();
   state.rows = [];
   state.bets.forEach((b, i) => visible(b) && state.rows.push(i));
-  $("results").style.height = `${state.rows.length * ROW_H}px`;
+  fitRows();
   state.rowKey = null;
   markActiveResult();
+}
+
+// 畫一列看不到的樣本（含標籤）量出單行的高度，取整數，免得小數累積讓後面的列錯位
+function measureRow() {
+  const probe = document.createElement("li");
+  probe.style.cssText = "visibility:hidden;height:auto;top:0";
+  probe.innerHTML = `<span>#0 <span class="tag">FG</span></span><span>0 (×0.00)</span>`;
+  $("results").appendChild(probe);
+  const h = Math.ceil(probe.getBoundingClientRect().height);
+  probe.remove();
+  return h > 0 ? h : state.rowH || 32;
+}
+
+// 量列高並套用到每一列（CSS 的 --row-h）與列表的總高度；回傳列高是否改變
+function fitRows() {
+  const h = measureRow();
+  const changed = h !== state.rowH;
+  state.rowH = h;
+  $("results").style.setProperty("--row-h", `${h}px`);
+  $("results").style.height = `${state.rows.length * h}px`;
+  return changed;
+}
+
+// 字型、主題載入或視窗大小改變後：列高變了就照新的高度重排並捲到目前的局，沒變只重畫捲到的列（不動捲動位置）
+function refitRows() {
+  if (fitRows()) {
+    state.rowKey = null;
+    markActiveResult();
+  } else {
+    renderResultRows();
+  }
 }
 
 function resultRow(i, k) {
@@ -943,15 +978,16 @@ function resultRow(i, k) {
   const mult = b.bet ? (b.win / b.bet).toFixed(2) : "0";
   // 窄的面板裡標籤可能被截斷，滑鼠提示列出完整內容
   const tip = [`#${b.index}`, hasFG(b) ? "FG" : "", n > 1 ? t("list.cycles", { n }) : "", b.isend ? "" : t("list.open"), `${b.win} (×${mult})`].filter(Boolean).join(" · ");
-  return `<li data-i="${i}"${i === state.betIdx ? ` class="active"` : ""} style="top:${k * ROW_H}px" title="${esc(tip)}"><span>#${b.index} ${fg}${seg}${open}</span><span>${b.win} (×${mult})</span></li>`;
+  return `<li data-i="${i}"${i === state.betIdx ? ` class="active"` : ""} style="top:${k * state.rowH}px" title="${esc(tip)}"><span>#${b.index} ${fg}${seg}${open}</span><span>${b.win} (×${mult})</span></li>`;
 }
 
 // 畫出捲動範圍內的列；範圍與目前的局都沒變就不重畫
 function renderResultRows() {
+  if (!state.rowH) fitRows();
   const panel = $("results-panel"), list = $("results");
   const top = panel.scrollTop - list.offsetTop;
-  const from = Math.max(0, Math.floor(top / ROW_H) - ROW_PAD);
-  const to = Math.min(state.rows.length, Math.ceil((top + panel.clientHeight) / ROW_H) + ROW_PAD);
+  const from = Math.max(0, Math.floor(top / state.rowH) - ROW_PAD);
+  const to = Math.min(state.rows.length, Math.ceil((top + panel.clientHeight) / state.rowH) + ROW_PAD);
   const key = `${from}:${to}:${state.betIdx}`;
   if (key === state.rowKey) return;
   state.rowKey = key;
@@ -985,8 +1021,8 @@ const betCycles = (b) => (b.segments ? b.segments.length : b.cycles || 1);
 function markActiveResult() {
   const k = rowOf(state.betIdx);
   if (k >= 0) {
-    const top = $("results").offsetTop + k * ROW_H;
-    keepVisible($("results-panel"), null, top, top + ROW_H);
+    const top = $("results").offsetTop + k * state.rowH;
+    keepVisible($("results-panel"), null, top, top + state.rowH);
   }
   renderResultRows();
 }
