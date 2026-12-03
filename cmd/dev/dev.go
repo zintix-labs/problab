@@ -70,7 +70,7 @@ func run(args []string, output io.Writer) (code int, err error) {
 	addr := flags.String("addr", devcli.DefaultAddr, "listen address")
 	open := flags.Bool("open", true, "open the panel in the default browser")
 	lang := flags.String("lang", "", "default UI language: en or zh")
-	rounds := flags.Int("rounds", 0, "default bets per Spin: 1 to 1000, 0 for 50")
+	rounds := flags.Int("rounds", 0, "default bets per Spin: 1 to 10000, 0 for 50")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 1, fmt.Errorf("cmd/dev accepts only -addr <address>, -open=<bool>, -lang <en|zh> and -rounds <bets>")
 	}

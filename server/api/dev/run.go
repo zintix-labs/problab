@@ -47,13 +47,19 @@ func parseChoose(s string) (chooseMode, error) {
 	}
 }
 
-// bet 是一局：投注只計第 0 段一次，贏分是各段贏分的加總。
+// bet 是一局：投注只計第 0 段一次，贏分是各段贏分的加總。full 格式帶 Segments；
+// summary 格式不帶 Segments，改帶 FG、Cycles、Replay 與 Hash（見 summarize）。
 type bet struct {
 	Index    int              `json:"index"` // 這批的第幾局，從 1 起算
 	Bet      int              `json:"bet"`   // 押注單位 × 投注倍數
 	Win      int              `json:"win"`
 	IsEnd    bool             `json:"isend"`
-	Segments []dto.SpinResult `json:"segments"`
+	Segments []dto.SpinResult `json:"segments,omitempty"`
+
+	FG     bool          `json:"fg,omitempty"`     // 有一段以上的 game mode 超過一個，也就是進過 FG
+	Cycles int           `json:"cycles,omitempty"` // 段數
+	Replay []replayInput `json:"replay,omitempty"` // 每一段的回放輸入，原樣送給 /dev/replay 即可重算整局
+	Hash   string        `json:"hash,omitempty"`   // 完整結果的雜湊（betHash）
 }
 
 func newBet(index, wager int, segments []dto.SpinResult) bet {

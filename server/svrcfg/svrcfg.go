@@ -70,7 +70,7 @@ const (
 
 // DevMaxRounds is the most bets one ProbLab Dev Spin runs; larger requests are
 // clamped to it, and SvrCfg.DevRounds must not exceed it.
-const DevMaxRounds = 1000
+const DevMaxRounds = 10000
 
 type SvrCfg struct {
 	Log         *slog.Logger

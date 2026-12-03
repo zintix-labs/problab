@@ -31,7 +31,9 @@ const stats = {
 // ---------- 紀錄 ----------
 
 // 一局的回放輸入：每一段的起始快照；續段的 choice、choose_next 與 cp 取自上一段。/dev/replay 照這份輸入能完全重現整局
+// summary 格式的局由後端直接給（replay），內容與這裡從完整結果組出的相同
 function replaySegments(b) {
+  if (b.replay) return b.replay;
   return b.segments.map((s, i) => {
     const seg = { start_b64u: s.spin_state.start_b64u, cycle: i };
     if (i > 0) {
@@ -44,7 +46,9 @@ function replaySegments(b) {
   });
 }
 
-// 整局結果的短雜湊（cyrb53），重播時比對，不一致代表遊戲設定或程式改過
+// 整局結果的短雜湊（cyrb53），重播時比對，不一致代表遊戲設定或程式改過。
+// 這是第 1 版：前端從完整結果算。summary 格式的局改用後端算的雜湊（第 2 版，紀錄帶 hv: 2），
+// 不必為了算雜湊把每一局都重算出來；兩版不能互相比對，重播時依紀錄的版本選算法
 function betHash(b) {
   const s = JSON.stringify(b.segments);
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -198,7 +202,8 @@ function statsAddEnded(bets) {
   todo.forEach((b) => (b.recorded = true));
   const items = todo.map((b) => ({
     gid: r.gid, betmode: r.betmode, betmult: r.betmult,
-    bet: b.bet, win: b.win, fg: hasFG(b), segs: replaySegments(b), h: betHash(b),
+    bet: b.bet, win: b.win, fg: hasFG(b), segs: replaySegments(b),
+    ...(b.hash ? { h: b.hash, hv: 2 } : { h: betHash(b) }),
   }));
   statsAppend(items)
     .then(() => {
@@ -222,9 +227,11 @@ function fromB64u(s) {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
 
-// 歷史局的網址：帶著整局的回放輸入，打開後呼叫 /dev/replay 只跑這一局；h 用來比對，n 是 session 裡的局號
+// 歷史局的網址：帶著整局的回放輸入，打開後呼叫 /dev/replay 只跑這一局；h 用來比對（hv 是雜湊的版本，
+// 第 1 版省略），n 是 session 裡的局號
 function replayLink(r, step) {
   const q = new URLSearchParams({ gid: r.gid, betmode: r.betmode, betmult: r.betmult, replay: r.replay, h: r.h, n: r.n });
+  if (r.hv) q.set("hv", r.hv);
   if (step) q.set("step", step);
   if (state.symMode === "id") q.set("symmode", "id");
   return `${location.origin}${location.pathname}?${q}`;
@@ -247,10 +254,13 @@ async function loadReplayLink(q) {
     b.index = n;
     state.request = {
       gid: req.gid, betmode: req.betmode, betmult: req.betmult, choose: "", input: "replay", value: "", rounds: 1,
-      replay: q.get("replay"), h: q.get("h") || "", n,
+      replay: q.get("replay"), h: q.get("h") || "", hv: q.get("hv") || "", n,
     };
     state.bets = [b];
-    const same = !q.get("h") || betHash(b) === q.get("h");
+    state.loaded = [];
+    // 第 2 版的雜湊由後端算，和 /dev/replay 回傳的比；沒有 hv 的舊紀錄照舊在前端算
+    const h = q.get("h");
+    const same = !h || (q.get("hv") === "2" ? rep.hash === h : betHash(b) === h);
     setStatus(same ? "status.replayOk" : "status.replayDiff", { n }, !same);
     renderSummary();
     renderResults();

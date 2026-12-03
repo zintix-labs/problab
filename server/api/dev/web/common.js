@@ -43,7 +43,8 @@ const state = {
   meta: null,     // /dev/meta：games、max_rounds、max_segments
   games: [],
   game: null,
-  bets: [],       // 這批的每一局：{index, bet, win, isend, segments}
+  bets: [],       // 這批的每一局：full 格式 {index, bet, win, isend, segments}；summary 格式另帶 fg、cycles、replay、hash，
+                  // segments 換到這局時才以 /dev/replay 重算填入（loadBet），最近用過的 BET_KEEP 局留著
   betIdx: -1,
   steps: [],
   stepIdx: 0,
@@ -59,7 +60,16 @@ const state = {
   request: null,     // 產生目前這批的請求（choose、betmode、betmult、input、value、rounds），續段、回放與複製連結沿用；
                      // 從歷史局的回放連結載入時 input 為 "replay"，另帶 replay、h、n
   replay: null,      // 目前這局「回放這局」的比對結果 { ok, key, vars }
+  batchStatus: null, // Spin 後這批的狀態列訊息；換局時的單局警告（重算失敗、結果不同）清掉後換回它
+  loaded: [],        // 已填入完整結果的 summary 局（state.bets 的索引），最舊的在前
+  showSeq: 0,        // 換局的序號：重算回來時已經換到別局就不顯示
+  playSeq: 0,        // 播放的序號：halt 時遞增；連播等下一局重算回來時播放已停就不再接著播
+  rows: [],          // 局列表篩選後看得到的局（state.bets 的索引，由小到大）；實際只畫捲到的列
+  rowKey: null,      // 局列表上次畫的範圍與當時的局，沒變就不重畫
 };
+
+// summary 的局留著完整結果的局數；再舊的丟掉，之後換到時再重算（每局幾毫秒到幾十毫秒）
+const BET_KEEP = 24;
 
 const $ = (id) => document.getElementById(id);
 
@@ -106,6 +116,18 @@ function remember(key, value) {
 // 狀態列：記下鍵與代入值，切換語言時重寫；key 為空時清空。warn 加上警告色
 function setStatus(key, vars, warn = false) {
   state.status = key ? { key, vars, warn } : null;
+  renderStatus();
+}
+
+// 換局時的單局警告：帶 bet 標記，換到沒問題的局時由 clearBetStatus 換回這批的訊息
+function setBetStatus(key, vars) {
+  state.status = { key, vars, warn: true, bet: true };
+  renderStatus();
+}
+
+function clearBetStatus() {
+  if (!state.status || !state.status.bet) return;
+  state.status = state.batchStatus;
   renderStatus();
 }
 
@@ -233,7 +255,23 @@ async function init() {
   };
   syncPlay();
   document.addEventListener("keydown", onKey);
-  window.addEventListener("resize", () => renderBoard(context()));
+  window.addEventListener("resize", () => {
+    renderBoard(context());
+    renderResultRows();
+  });
+  // 局列表捲動時換畫捲到的列；同一個影格裡的多次捲動只畫一次
+  let rowFrame = 0;
+  $("results-panel").addEventListener("scroll", () => {
+    if (!rowFrame) rowFrame = requestAnimationFrame(() => {
+      rowFrame = 0;
+      renderResultRows();
+    });
+  }, { passive: true });
+  // 點局列表的一列換到那一局；只掛在列表上一個 handler，不必每列各掛一個
+  $("results").addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (li) selectBet(Number(li.dataset.i));
+  });
   // 點格子：釘住／取消顯示該格編號
   $("board").addEventListener("click", (e) => {
     const cell = e.target.closest(".cell");
@@ -249,7 +287,7 @@ async function init() {
     if (q.has("step")) go(Number(q.get("step")) - 1);
   } else if (q.get("spin") === "1") {
     await spin({ fromLink: true });
-    if (q.has("bet")) selectBet(Number(q.get("bet")) - 1, false);
+    if (q.has("bet")) await selectBet(Number(q.get("bet")) - 1, false);
     if (q.has("step")) go(Number(q.get("step")) - 1);
   } else {
     render();
@@ -324,6 +362,8 @@ async function spin(opts = {}) {
     value: $("input").value === "snap" ? $("value").value.trim() : $("value").value,
     rounds: Number($("rounds").value) || 1,
   };
+  // 一般的 Seed 批次只取摘要，完整結果換到那一局時才重算；player 要在選擇點接續、Snap 只有一局，取完整結果
+  if (req.input === "seed" && req.choose !== "player") req.format = "summary";
   try {
     const rep = await api("spin", req);
     state.request = {
@@ -333,6 +373,11 @@ async function spin(opts = {}) {
     $("betmult").value = req.betmult; // 超出範圍的輸入顯示成實際使用的倍數
     syncWager();
     state.bets = rep.bets || [];
+    state.loaded = [];
+    // 換了一批：第一局重算回來之前不指向任何局，期間的重畫（調整視窗、方向鍵）不會碰到還沒有完整結果的局
+    state.betIdx = -1;
+    state.steps = [];
+    state.stepIdx = 0;
     if (!opts.fromLink && req.input === "seed") {
       state.bets.forEach((b) => (b.record = true));
       statsAddEnded(state.bets);
@@ -349,11 +394,12 @@ async function spin(opts = {}) {
     if (rep.input !== "seed") notes.push([rep.partial_replay ? "status.snapPartial" : "status.snap"]);
     if (rep.clamped) notes.push(["status.clamped", { n: rep.rounds }]);
     setStatus(notes.length ? notes : "");
+    state.batchStatus = state.status;
     renderSummary();
     renderResults();
     // 從網址自動執行的不自動播放，停在網址指定的那一步
     const first = state.bets.findIndex(betVisible());
-    selectBet(first >= 0 ? first : 0, !opts.fromLink);
+    await selectBet(first >= 0 ? first : 0, !opts.fromLink);
   } catch (e) {
     setStatus("status.error", { e: e.message });
   }
@@ -400,23 +446,79 @@ function flatten(b) {
   return steps;
 }
 
-// 換到第 i 局；播放意圖開著時從第 1 步接著播
-function selectBet(i, play = true) {
+// 換到第 i 局；播放意圖開著時從第 1 步接著播。等重算的期間又換局或按了暫停就不播
+async function selectBet(i, play = true) {
   halt();
-  showBet(i);
-  if (play) resume();
+  const seq = state.playSeq;
+  if ((await showBet(i)) && play && seq === state.playSeq) resume();
 }
 
-// 換到第 i 局的第 1 步；連播換局時不停止播放
-function showBet(i) {
-  if (i < 0 || i >= state.bets.length) return;
+// 換到第 i 局的第 1 步；連播換局時不停止播放。summary 的局還沒有完整結果時先重算，
+// 重算回來時已經換到別局就不顯示。回傳是否換成功。已有完整結果時同步畫完，不必等 promise
+async function showBet(i) {
+  if (i < 0 || i >= state.bets.length) return false;
+  const seq = ++state.showSeq;
+  const b = state.bets[i];
+  if (!b.segments) {
+    try {
+      await loadBet(i);
+    } catch (e) {
+      if (seq === state.showSeq) setBetStatus("status.betFail", { n: b.index, e: e.message });
+      return false;
+    }
+    if (seq !== state.showSeq || state.bets[i] !== b) return false;
+  }
+  if (b.replay) keepLoaded(i);
   state.betIdx = i;
-  state.steps = flatten(state.bets[i]);
+  // 以全域名稱呼叫 flatten：外掛可以包一層 window.flatten 改寫攤平的結果
+  state.steps = flatten(b);
   state.stepIdx = 0;
   state.replay = null;
   state.boardKey = null; // 重新 Spin 後同一個位置也要重播首盤高亮
   markActiveResult();
   render();
+  if (b.changed) setBetStatus("status.betChanged", { n: b.index });
+  else clearBetStatus();
+  prefetch();
+  return true;
+}
+
+// summary 的局：以 Spin 時記下的回放輸入向 /dev/replay 重算整局，同一局同時只送一個請求。
+// 重算的雜湊與 Spin 時不同（伺服器重啟後遊戲設定或程式改過）時標記 changed
+function loadBet(i) {
+  const b = state.bets[i];
+  if (!b || b.segments) return Promise.resolve(b);
+  if (!b.loading) {
+    const r = state.request;
+    b.loading = api("replay", { gid: r.gid, betmode: r.betmode, betmult: r.betmult, segments: b.replay })
+      .then((rep) => {
+        b.segments = rep.bet.segments;
+        b.changed = rep.hash !== b.hash;
+        if (state.bets[i] === b) keepLoaded(i);
+        return b;
+      })
+      .finally(() => (b.loading = null));
+  }
+  return b.loading;
+}
+
+// 最近用過的 BET_KEEP 局留著完整結果，再舊的丟掉；目前這局不丟
+function keepLoaded(i) {
+  state.loaded = state.loaded.filter((j) => j !== i);
+  state.loaded.push(i);
+  while (state.loaded.length > BET_KEEP) {
+    const k = state.loaded.findIndex((j) => j !== state.betIdx);
+    const [j] = state.loaded.splice(k, 1);
+    delete state.bets[j].segments;
+  }
+}
+
+// 先重算局列表上前後各一局（依篩選），連播與 ↑↓ 換局時不用等；失敗的等真的換到時再報
+function prefetch() {
+  for (const dir of [1, -1]) {
+    const j = nextBet(dir);
+    if (j >= 0) loadBet(j).catch(() => {});
+  }
 }
 
 // 局列表的贏倍篩選：勾選「只看 ≥ X 倍」時只留贏分 > 0 且贏倍（贏分 ÷ 投注）≥ X 的局，X 為 0 時等於只看有贏分。
@@ -501,7 +603,14 @@ function resume() {
       } else {
         const next = state.chain && state.bets[state.betIdx].isend ? nextBet(1) : -1;
         if (next < 0) return halt();
-        showBet(next);
+        // 下一局可能要先重算：回來後才接著計時；期間按了暫停或換局（序號變了）就不接
+        const seq = state.playSeq;
+        showBet(next).then((ok) => {
+          if (seq !== state.playSeq) return;
+          if (!ok) return halt();
+          state.timer = setTimeout(tick, SPEEDS[state.speed].ms);
+        });
+        return;
       }
       state.timer = setTimeout(tick, SPEEDS[state.speed].ms);
     };
@@ -532,10 +641,11 @@ function setSpeed(level) {
   });
 }
 
-// 只停計時器，不動播放意圖
+// 只停計時器，不動播放意圖；序號遞增，等重算中的連播與換局後的播放都不再接著播
 function halt() {
   clearTimeout(state.timer);
   state.timer = null;
+  state.playSeq++;
   syncPlay();
 }
 
@@ -633,16 +743,16 @@ function showLinkNote(note) {
 // 網址重現不了第 1 段以後的局：player 的選擇不在網址裡；Snap 只保證第 0 段
 function linkNote() {
   const b = state.bets[state.betIdx];
-  if (!b || b.segments.length < 2 || !state.request) return "";
+  if (!b || betCycles(b) < 2 || !state.request) return "";
   if (state.request.choose === "player") return t("link.player");
   if (state.request.input === "snap") return t("link.snap");
   return "";
 }
 
 // 只捲動容器本身，不帶動整頁，盤面才不會跳
-function keepVisible(box, el, top = el && el.offsetTop) {
-  if (!box || !el) return;
-  const bottom = el.offsetTop + el.offsetHeight;
+// 沒有元素時（局列表裡還沒畫出來的列）直接給 top 與 bottom
+function keepVisible(box, el, top = el && el.offsetTop, bottom = el && el.offsetTop + el.offsetHeight) {
+  if (!box || top === null || top === undefined) return;
   if (top < box.scrollTop) box.scrollTop = top - 8;
   else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
 }
@@ -808,36 +918,77 @@ async function copy(text, btn) {
   }
 }
 
-// 局列表只在 Spin、篩選與 player 選擇後重建；切換局只改 active
+// 局列表最多上萬局，只畫捲到的那幾十列：上萬列的 DOM 會讓每個影格都變慢（實測 10000 列時一個影格
+// 80～270 ms），換局、播放與請求都跟著卡。列表撐出全部列的高度，每列以絕對位置放在第 k 列。
+// ROW_H 與 app.css 的 .results li 高度相同；ROW_PAD 是畫面上下多畫的列數，捲動時不露白
+const ROW_H = 32;
+const ROW_PAD = 10;
+
+// 篩選後看得到的局（state.bets 的索引，由小到大）只在 Spin、篩選與 player 選擇後重算；切換局只重畫捲到的列
 function renderResults() {
   const visible = betVisible();
-  $("results").innerHTML = state.bets
-    .map((b, i) => {
-      if (!visible(b)) return "";
-      const fg = hasFG(b) ? `<span class="tag">FG</span>` : "";
-      const seg = b.segments.length > 1 ? ` <span class="tag" title="${esc(t("list.cycles", { n: b.segments.length }))}">C×${b.segments.length}</span>` : "";
-      const open = b.isend ? "" : ` <span class="tag">${esc(t("list.open"))}</span>`;
-      const mult = b.bet ? (b.win / b.bet).toFixed(2) : "0";
-      return `<li data-i="${i}"><span>#${b.index} ${fg}${seg}${open}</span><span>${b.win} (×${mult})</span></li>`;
-    })
-    .join("");
-  $("results").querySelectorAll("li").forEach((li) => (li.onclick = () => selectBet(Number(li.dataset.i))));
+  state.rows = [];
+  state.bets.forEach((b, i) => visible(b) && state.rows.push(i));
+  $("results").style.height = `${state.rows.length * ROW_H}px`;
+  state.rowKey = null;
   markActiveResult();
 }
 
-// 這局有沒有進 FG：某一段有一個以上的 game mode
+function resultRow(i, k) {
+  const b = state.bets[i];
+  const fg = hasFG(b) ? `<span class="tag">FG</span>` : "";
+  const n = betCycles(b);
+  const seg = n > 1 ? ` <span class="tag" title="${esc(t("list.cycles", { n }))}">C×${n}</span>` : "";
+  const open = b.isend ? "" : ` <span class="tag">${esc(t("list.open"))}</span>`;
+  const mult = b.bet ? (b.win / b.bet).toFixed(2) : "0";
+  // 窄的面板裡標籤可能被截斷，滑鼠提示列出完整內容
+  const tip = [`#${b.index}`, hasFG(b) ? "FG" : "", n > 1 ? t("list.cycles", { n }) : "", b.isend ? "" : t("list.open"), `${b.win} (×${mult})`].filter(Boolean).join(" · ");
+  return `<li data-i="${i}"${i === state.betIdx ? ` class="active"` : ""} style="top:${k * ROW_H}px" title="${esc(tip)}"><span>#${b.index} ${fg}${seg}${open}</span><span>${b.win} (×${mult})</span></li>`;
+}
+
+// 畫出捲動範圍內的列；範圍與目前的局都沒變就不重畫
+function renderResultRows() {
+  const panel = $("results-panel"), list = $("results");
+  const top = panel.scrollTop - list.offsetTop;
+  const from = Math.max(0, Math.floor(top / ROW_H) - ROW_PAD);
+  const to = Math.min(state.rows.length, Math.ceil((top + panel.clientHeight) / ROW_H) + ROW_PAD);
+  const key = `${from}:${to}:${state.betIdx}`;
+  if (key === state.rowKey) return;
+  state.rowKey = key;
+  let html = "";
+  for (let k = from; k < to; k++) html += resultRow(state.rows[k], k);
+  list.innerHTML = html;
+}
+
+// 目前的局在篩選後列表中的位置（二分搜尋）；不在列表上時是 -1
+function rowOf(i) {
+  let lo = 0, hi = state.rows.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (state.rows[mid] === i) return mid;
+    if (state.rows[mid] < i) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+// 這局有沒有進 FG：某一段有一個以上的 game mode。summary 的局還沒重算時用摘要的 fg
 function hasFG(b) {
+  if (!b.segments) return !!b.fg;
   return b.segments.some((s) => (s.gamemodes || []).length > 1);
 }
 
+// 這局的段數；summary 的局還沒重算時用摘要的 cycles
+const betCycles = (b) => (b.segments ? b.segments.length : b.cycles || 1);
+
+// 把目前的局捲進畫面，再重畫捲到的列（active 跟著重畫）
 function markActiveResult() {
-  let active = null;
-  $("results").querySelectorAll("li").forEach((li) => {
-    const on = Number(li.dataset.i) === state.betIdx;
-    li.classList.toggle("active", on);
-    if (on) active = li;
-  });
-  keepVisible($("results-panel"), active);
+  const k = rowOf(state.betIdx);
+  if (k >= 0) {
+    const top = $("results").offsetTop + k * ROW_H;
+    keepVisible($("results-panel"), null, top, top + ROW_H);
+  }
+  renderResultRows();
 }
 
 function renderInfo(ctx) {

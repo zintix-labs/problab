@@ -40,7 +40,8 @@ import (
 )
 
 const (
-	maxRounds   = svrcfg.DevMaxRounds // 一次批次的局數上限，超過時截斷
+	maxRounds   = svrcfg.DevMaxRounds // 一次批次的局數上限（summary 格式），超過時截斷
+	fullRounds  = 1000                // full 格式（每局帶完整結果）的局數上限，超過時截斷
 	devRounds   = 50                  // 應用端沒設定 SvrCfg.DevRounds 時的預設局數
 	maxBetMult  = 100                 // 投注倍數上限
 	maxBodySize = 1 << 20             // 請求內容上限；續段與回放的請求帶有前端送回的 cp
@@ -50,9 +51,10 @@ const (
 //   - GET  /dev        ：內建的前端；/dev/games/<gid>.js 與 /dev/games/theme.css 是應用端以
 //     SvrCfg.DevGames 注入的機台外掛與主題。
 //   - GET  /dev/meta   ：機台清單與畫面需要的設定。
-//   - POST /dev/spin   ：以 seed 跑一批局，或從 snap 回放一局的第 0 段。
+//   - POST /dev/spin   ：以 seed 跑一批局，或從 snap 回放一局的第 0 段。format 為 summary 時
+//     每局只回摘要與回放輸入，完整結果由前端點到時以 /dev/replay 重算。
 //   - POST /dev/next   ：player 模式的續段。
-//   - POST /dev/replay ：以每段的快照回放一整局。
+//   - POST /dev/replay ：以每段的快照回放一整局，並回傳結果雜湊。
 func Register(svr netsvr.NetRouter, cfg *svrcfg.SvrCfg) {
 	svr.Get("/dev/meta", devMeta(cfg))
 	svr.Post("/dev/spin", devSpin(cfg))
@@ -87,6 +89,9 @@ type spinRequest struct {
 	Input   string `json:"input"`   // seed、snap
 	Value   string `json:"value"`   // seed：空字串表示自動產生；snap：某一段的 start_b64u
 	Rounds  int    `json:"rounds"`
+	// Format 是每局的輸出方式：省略或 full 帶完整結果（上限 fullRounds 局）；summary 只帶
+	// 摘要、回放輸入與結果雜湊（上限 maxRounds 局），只接受 seed 輸入與 first、last。
+	Format string `json:"format"`
 }
 
 type spinResponse struct {
@@ -97,6 +102,7 @@ type spinResponse struct {
 	Input           string   `json:"input"`
 	Seed            string   `json:"seed,omitempty"` // 實際使用的 seed，可以原樣貼回重現；snap 時省略
 	RequestedRounds int      `json:"requested_rounds"`
+	Format          string   `json:"format"`
 	Rounds          int      `json:"rounds"`
 	Clamped         bool     `json:"clamped"`        // 局數超過上限而被截斷
 	PartialReplay   bool     `json:"partial_replay"` // snap 回放的局超過一段：只保證第 0 段與原局相同
@@ -139,7 +145,15 @@ func runSpin(cfg *svrcfg.SvrCfg, req *spinRequest) (spinResponse, error) {
 	if err != nil {
 		return spinResponse{}, err
 	}
-	resp := spinResponse{GID: gid, BetMode: betMode, BetMult: betMult, Choose: string(mode), Input: req.Input, RequestedRounds: req.Rounds}
+	summary, err := parseFormat(req.Format, req.Input, mode)
+	if err != nil {
+		return spinResponse{}, err
+	}
+	limit := fullRounds
+	resp := spinResponse{GID: gid, BetMode: betMode, BetMult: betMult, Choose: string(mode), Input: req.Input, Format: "full", RequestedRounds: req.Rounds}
+	if summary {
+		limit, resp.Format = maxRounds, "summary"
+	}
 
 	var seed seedspec.Spec
 	snap := ""
@@ -156,7 +170,7 @@ func runSpin(cfg *svrcfg.SvrCfg, req *spinRequest) (spinResponse, error) {
 		}
 		resp.Seed = seed.String()
 		if mode != choosePlayer {
-			rounds = min(max(req.Rounds, 1), maxRounds)
+			rounds = min(max(req.Rounds, 1), limit)
 		}
 	case "snap":
 		if snap = strings.TrimSpace(req.Value); snap == "" {
@@ -175,7 +189,7 @@ func runSpin(cfg *svrcfg.SvrCfg, req *spinRequest) (spinResponse, error) {
 		return spinResponse{}, errs.NewWarn(fmt.Sprintf("input must be seed or snap, got %q", req.Input))
 	}
 	resp.Rounds = rounds
-	resp.Clamped = req.Input == "seed" && mode != choosePlayer && req.Rounds > maxRounds
+	resp.Clamped = req.Input == "seed" && mode != choosePlayer && req.Rounds > limit
 
 	run, err := newRunner(pb, gid, betMode, betMult, seed)
 	if err != nil {
@@ -191,12 +205,18 @@ func runSpin(cfg *svrcfg.SvrCfg, req *spinRequest) (spinResponse, error) {
 			resp.TotalBet += b.Bet
 			resp.TotalWin += b.Win
 		}
+		if summary {
+			// 每局算完就換成摘要，完整結果不留在記憶體
+			if b, err = summarize(b); err != nil {
+				return spinResponse{}, err
+			}
+		}
 		resp.Bets = append(resp.Bets, b)
 	}
 	if resp.TotalBet > 0 {
 		resp.RTP = 100 * float64(resp.TotalWin) / float64(resp.TotalBet)
 	}
-	resp.PartialReplay = snap != "" && len(resp.Bets[0].Segments) > 1
+	resp.PartialReplay = snap != "" && len(resp.Bets[0].Segments) > 1 // snap 一律是 full 格式
 	return resp, nil
 }
 
@@ -281,7 +301,8 @@ type replayRequest struct {
 }
 
 type replayResponse struct {
-	Bet bet `json:"bet"`
+	Bet  bet    `json:"bet"`
+	Hash string `json:"hash"` // 結果雜湊，與 summary 格式的 hash 同一種算法
 }
 
 func devReplay(cfg *svrcfg.SvrCfg) http.HandlerFunc {
@@ -296,7 +317,12 @@ func devReplay(cfg *svrcfg.SvrCfg) http.HandlerFunc {
 			httperr.Errs(w, err)
 			return
 		}
-		writeJSON(w, replayResponse{Bet: b})
+		h, err := betHash(b.Segments)
+		if err != nil {
+			httperr.Errs(w, err)
+			return
+		}
+		writeJSON(w, replayResponse{Bet: b, Hash: h})
 	}
 }
 

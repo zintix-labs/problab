@@ -64,7 +64,7 @@ Ctrl+C 結束；仍有連線時最多等 5 秒。
 | 選擇方式 | 選擇類遊戲遇到選擇點時的處理方式：`first`（預設，選位置 0）、`last`（選最後一個位置）、`player`（停在選擇點，由你選） |
 | 輸入 | `Seed` 或 `Snap`，明確指定，後端不從內容判斷 |
 | 值 | Seed：留空自動產生；十進位整數（int64）；`hex:…`；`utf8:…`。不帶前綴的其他字串一律拒絕。Snap：某一段的 `start_b64u` |
-| 局數 | Seed 時 1～1000，超過截為 1000；Snap 與 player 固定 1。瀏覽器記住上次手動 Spin 的局數（Seed 輸入、非 player），下次開啟時沿用；還沒 Spin 過時用應用端設定的預設（`svrcfg.SvrCfg.DevRounds`、`devcli.Options.Rounds` 或 `cmd/dev -rounds`，1～1000），都沒設定時是 50。網址帶的 `rounds` 只對那一頁有效，不會記住。從 Snap 或 player 切回來時恢復成這個局數 |
+| 局數 | Seed 時 1～10000，超過截為 10000；Snap 與 player 固定 1。瀏覽器記住上次手動 Spin 的局數（Seed 輸入、非 player），下次開啟時沿用；還沒 Spin 過時用應用端設定的預設（`svrcfg.SvrCfg.DevRounds`、`devcli.Options.Rounds` 或 `cmd/dev -rounds`，1～10000），都沒設定時是 50。網址帶的 `rounds` 只對那一頁有效，不會記住。從 Snap 或 player 切回來時恢復成這個局數 |
 
 ### Seed 與 Snap
 
@@ -104,7 +104,7 @@ Spin 之後，Spin 按鈕旁會出現「seed」按鈕，按一下複製這批實
 - **歷史局**：最近 10,000 局，由新到舊，欄位是局號、機台、BetMode、FG、押注、贏倍，可以用「只看 ≥ X 倍」篩選（與局列表的篩選分開）。「開新視窗」以回放連結在新分頁重播那一局，「複製連結」複製同一個網址。超過 10,000 局時只刪掉最舊的紀錄，數字與走勢圖仍然涵蓋整個 session；破產發生在保留範圍之前時，只知道落在走勢資料的哪一點，顯示為「第 a～b 局之間」。
 - **歸零**：按兩次（第一次變成確認）清空所有統計與歷史局，重新開始累計。
 
-統計存在瀏覽器的 IndexedDB，重新整理後還在；同一個瀏覽器的所有 dev 分頁共用一份，同時在多個分頁 Spin 時紀錄會交錯。瀏覽器不能用 IndexedDB 時統計停用，其他功能照常。每局存的是整局的回放輸入（每一段的 `start_b64u`，續段另有 `choice`、`choose_next` 與 `cp`）與結果的雜湊，不存盤面，所以 1 萬局只佔幾 MB。走勢資料另外存一份，最多 2048 格，滿了就相鄰兩格合併、每格涵蓋的局數加倍，所以不管玩多少局都只佔幾百 KB；每格記錄結尾的累計值、格內的最高／最低點、最大回撤與最大贏倍，合併後峰谷與回撤不會被抹平。從舊版升級時，走勢資料只能用當時保留的紀錄補出來。改過遊戲設定或程式之後，舊紀錄重播出來的結果可能和紀錄不同，這時狀態列會顯示警告。
+統計存在瀏覽器的 IndexedDB，重新整理後還在；同一個瀏覽器的所有 dev 分頁共用一份，同時在多個分頁 Spin 時紀錄會交錯。瀏覽器不能用 IndexedDB 時統計停用，其他功能照常。每局存的是整局的回放輸入（每一段的 `start_b64u`，續段另有 `choice`、`choose_next` 與 `cp`）與結果的雜湊，不存盤面，所以 1 萬局只佔幾 MB。一般 Seed Spin 的局存後端算的雜湊（`hv: 2`）；player 的局和舊版的紀錄一樣，存瀏覽器從完整結果算的雜湊。重播時依各自的算法比對，舊版的紀錄照常可用。走勢資料另外存一份，最多 2048 格，滿了就相鄰兩格合併、每格涵蓋的局數加倍，所以不管玩多少局都只佔幾百 KB；每格記錄結尾的累計值、格內的最高／最低點、最大回撤與最大贏倍，合併後峰谷與回撤不會被抹平。從舊版升級時，走勢資料只能用當時保留的紀錄補出來。改過遊戲設定或程式之後，舊紀錄重播出來的結果可能和紀錄不同，這時狀態列會顯示警告。
 
 ## 網址參數
 
@@ -120,7 +120,7 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&choose=first&input=seed&valu
 http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<整局回放輸入>&h=<結果雜湊>&n=18&step=3
 ```
 
-`replay` 是每一段回放輸入的 JSON 以 base64url 編碼，`h` 是紀錄當時的結果雜湊（重播結果不同時狀態列警告），`n` 是 session 裡的局號，`step` 選填。從這種連結打開的頁面，「複製連結」也產生同一種網址。
+`replay` 是每一段回放輸入的 JSON 以 base64url 編碼，`h` 是紀錄當時的結果雜湊（重播結果不同時狀態列警告），`hv` 是它的版本（後端算的是 `2`，瀏覽器算的省略），`n` 是 session 裡的局號，`step` 選填。從這種連結打開的頁面，「複製連結」也產生同一種網址。
 
 盤面下方的「複製連結」會把目前這一步組成上面的網址（seed 留空時填入實際使用的 seed），用來回報問題。player 的選擇不在網址裡，所以 player 的局只重現到第 0 段；這種局與 Snap 輸入的多段局，按鈕旁會出現 ⚠，滑鼠移上去看說明。
 
@@ -128,21 +128,23 @@ http://localhost:5808/dev?gid=2&betmode=0&betmult=1&replay=<整局回放輸入>&
 
 | 項目 | 限制 |
 | --- | --- |
-| 每次批次的局數 | 1～1000 |
+| 每次批次的局數 | 1～10000（API 的 `format: "full"`：1～1000） |
 | 投注倍數 | 1～100 |
 | 每局的段數 | `problab.DefaultMaxSegments` |
 | 請求內容大小 | 1 MB |
 
-一批的結果整批算完才回傳，只放在瀏覽器記憶體中；瀏覽器另外記住上次選的機台、上次手動 Spin 的局數、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
+一批的結果整批算完才回傳，只放在瀏覽器記憶體中。一般的 Seed Spin，瀏覽器只留每局的摘要（贏分、FG、段數、回放輸入與結果雜湊），不論機台多大，每局約一百多 byte，所以任何機台的 1 萬局都只佔約 1.5 MB。換到某一局時，以它的回放輸入向伺服器的 `/dev/replay` 重算，通常幾十毫秒；最近用過的 24 局留著，局列表上的上一局與下一局（依「只看 ≥ X 倍」）會先算好，所以 ↑↓ 換局與連播很少需要等。重算需要伺服器：伺服器關掉時只能開留著的那幾局；伺服器重啟後遊戲設定或程式改過時，狀態列會警告這一局重算的結果與 Spin 時不同。player 與 Snap 的 Spin 仍回傳完整結果。局列表只畫捲到的列，1 萬局也不會變慢；每列不折行，標籤放不下時以 … 截斷（滑鼠移到那一列可以看到全部）。
+
+瀏覽器另外記住上次選的機台、上次手動 Spin 的局數、SymbolName／SymbolID、主題、介面語言、自動播放、贏倍篩選與起始資金，玩家統計的紀錄存在 IndexedDB（見「玩家統計」）。
 
 ## API
 
 | 方法與路徑 | 用途 |
 | --- | --- |
 | `GET /dev/meta` | 機台清單：gid、名稱、logic、押注單位、最大贏分、`fixed`、各 mode 的行列數與圖標名稱、是否注入外掛（`plugin`）；另有 `max_rounds`、`max_segments`、`max_bet_mult`，是否注入主題（`theme`），預設介面語言（`lang`）與預設局數（`rounds`）。不輸出盤面產生、賠率與中獎判定的設定 |
-| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds}` → `{seed, betmult, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`；每一局是 `{index, bet, win, isend, segments}`，`segments` 是每一段的 SpinResult |
+| `POST /dev/spin` | `{gid, betmode, betmult, choose, input, value, rounds, format}` → `{seed, betmult, format, rounds, clamped, partial_replay, total_bet, total_win, rtp, bets}`。`format` 省略或為 `"full"`（最多 1000 局）時，每一局是 `{index, bet, win, isend, segments}`，`segments` 是每一段的 SpinResult；為 `"summary"`（最多 10000 局，只接受 Seed 輸入與 `first`、`last`）時，每一局是 `{index, bet, win, isend, fg, cycles, replay, hash}`：`replay` 是每一段的回放輸入，可以直接送給 `/dev/replay`，`hash` 是結果雜湊 |
 | `POST /dev/next` | player 的續段：`{gid, betmode, betmult, cycle, choice, choose_next, cp}` → `{segment}` |
-| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet}` |
+| `POST /dev/replay` | `{gid, betmode, betmult, segments: [{start_b64u, cycle, choice, choose_next, cp}]}` → `{bet, hash}`；`hash` 與 summary 的 `hash` 用同一個算法，重算結果相同時兩者一致 |
 
 - `betmult` 省略時為 1；續段與回放必須和第 0 段相同。一局的投注額是押注單位 × 倍數。
 - 一局的贏分是各段贏分的加總；投注只計第 0 段一次。`total_bet`、`total_win`、`rtp` 只計已結束的局。
@@ -416,7 +418,7 @@ code, err := devcli.Run(ctx, devcli.Options{
 	OpenBrowser: true,
 	Output:      os.Stdout, // nil 時不印網址
 	Lang:        "zh",      // 預設介面語言：空字串或 "en" 是英文，"zh" 是中文
-	Rounds:      200,       // 每次 Spin 的預設局數：1～1000，0 是 50
+	Rounds:      200,       // 每次 Spin 的預設局數：1～10000，0 是 50
 })
 ```
 
