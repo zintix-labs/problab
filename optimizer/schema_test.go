@@ -124,7 +124,7 @@ func TestSaveOutputLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := "optimal_setting:\n  use_optimal: true\n  gachas: [" + rel(saved.Gacha) + "]\n  seed_bank: [" + rel(saved.SeedBank) + "]\n\n"
+	block := "optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: " + rel(saved.Gacha) + ", bank: " + rel(saved.SeedBank) + "}\n\n"
 	cfg := regexp.MustCompile(`(?s)optimal_setting:.*?\n\n`).ReplaceAllLiteral(raw, []byte(block))
 	lab, err := problab.NewAuto(core.Default(), problab.Configs(fstest.MapFS{"game.yaml": &fstest.MapFile{Data: cfg}}),
 		problab.Logics(demo_logic.Logics), problab.WithOptimalDir(root))

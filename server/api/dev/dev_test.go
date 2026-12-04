@@ -209,7 +209,7 @@ func optimalLab(t *testing.T, config, block, root string) *problab.Problab {
 func optimalNormalLab(t *testing.T) *problab.Problab {
 	root := t.TempDir()
 	dist, bank := publishBank(t, root, "start", 0, 7, 1000)
-	block := fmt.Sprintf("optimal_setting:\n  use_optimal: true\n  gachas: [%s]\n  seed_bank: [%s]\n\n", dist, bank)
+	block := fmt.Sprintf("optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: %s, bank: %s}\n\n", dist, bank)
 	return optimalLab(t, "game_0_demonormal.yaml", block, root)
 }
 

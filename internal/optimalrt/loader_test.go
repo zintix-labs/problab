@@ -60,23 +60,29 @@ func testGachaFormat(t *testing.T, table *sampler.AliasTableF64, seedLen int, fo
 
 var testCheck = pairCheck{snapshotSize: testSeedLen}
 
+// testSetting 回傳 n 個 bet mode 的設定，每個 mode 的 start 抽 m/<i>/ 底下的一對。
 func testSetting(n int) *spec.GameSetting {
 	gs := &spec.GameSetting{OptimalSetting: spec.OptimalSetting{UseOptimal: true}}
 	for i := range n {
+		dir := filepath.ToSlash(filepath.Join("m", string(rune('0'+i))))
 		gs.BetUnits = append(gs.BetUnits, 10*(i+1))
-		gs.OptimalSetting.Gachas = append(gs.OptimalSetting.Gachas, filepath.ToSlash(filepath.Join("m", string(rune('0'+i)), "gacha.bin")))
-		gs.OptimalSetting.SeedBank = append(gs.OptimalSetting.SeedBank, filepath.ToSlash(filepath.Join("m", string(rune('0'+i)), "seed_bank.bin")))
+		gs.OptimalSetting.Modes = append(gs.OptimalSetting.Modes, spec.OptimalMode{
+			Start: &spec.GachaSlot{Dist: dir + "/gacha.bin", Bank: dir + "/seed_bank.bin"},
+		})
 	}
 	return gs
 }
+
+func gachaPath(gs *spec.GameSetting, i int) string { return gs.OptimalSetting.Modes[i].Start.Dist }
+func bankPath(gs *spec.GameSetting, i int) string  { return gs.OptimalSetting.Modes[i].Start.Bank }
 
 func testFS(t *testing.T, gs *spec.GameSetting, sizes ...int) fstest.MapFS {
 	t.Helper()
 	files := fstest.MapFS{}
 	for i, n := range sizes {
 		gacha, bank := testPair(t, n)
-		files[gs.OptimalSetting.Gachas[i]] = &fstest.MapFile{Data: gacha}
-		files[gs.OptimalSetting.SeedBank[i]] = &fstest.MapFile{Data: bank}
+		files[gachaPath(gs, i)] = &fstest.MapFile{Data: gacha}
+		files[bankPath(gs, i)] = &fstest.MapFile{Data: bank}
 	}
 	return files
 }
@@ -116,10 +122,10 @@ func pickAll(t *testing.T, a *Artifact, betMode int) [][]byte {
 }
 
 // 目錄來源在支援的平台上以 mmap 載入 seed bank，FS 來源讀入記憶體；兩者抽到的 seed 相同。
-func TestLegacyArtifactBackends(t *testing.T) {
+func TestArtifactBackends(t *testing.T) {
 	gs := testSetting(2)
 	files := testFS(t, gs, 3, 5)
-	memory, err := loadLegacyArtifact(fsSource{fsys: files}, "k", testCheck, gs)
+	memory, err := loadModesArtifact(fsSource{fsys: files}, "k", testCheck, gs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +143,7 @@ func TestLegacyArtifactBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := loadLegacyArtifact(dir, "k", testCheck, gs)
+	mapped, err := loadModesArtifact(dir, "k", testCheck, gs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,14 +168,14 @@ func TestLegacyArtifactBackends(t *testing.T) {
 }
 
 // gacha 的 seed_len 和 runtime 的快照大小不同時回傳錯誤，不開啟 seed bank，並釋放 gacha。
-func TestLegacyArtifactRejectsSeedLenMismatch(t *testing.T) {
+func TestArtifactRejectsSeedLenMismatch(t *testing.T) {
 	gs := testSetting(1)
 	files := fstest.MapFS{
-		gs.OptimalSetting.Gachas[0]:   &fstest.MapFile{Data: testGacha(t, sampler.BuildAliasTableF64([]float64{1, 1}), testSeedLen+1)},
-		gs.OptimalSetting.SeedBank[0]: &fstest.MapFile{Data: make([]byte, 2*(testSeedLen+1))},
+		gachaPath(gs, 0):   &fstest.MapFile{Data: testGacha(t, sampler.BuildAliasTableF64([]float64{1, 1}), testSeedLen+1)},
+		bankPath(gs, 0): &fstest.MapFile{Data: make([]byte, 2*(testSeedLen+1))},
 	}
 	source := &countingSource{artifactSource: fsSource{fsys: files}}
-	_, err := loadLegacyArtifact(source, "k", testCheck, gs)
+	_, err := loadModesArtifact(source, "k", testCheck, gs)
 	if err == nil || !strings.Contains(err.Error(), "snapshot size mismatch") {
 		t.Fatalf("error %v, want a snapshot size mismatch", err)
 	}
@@ -179,16 +185,16 @@ func TestLegacyArtifactRejectsSeedLenMismatch(t *testing.T) {
 }
 
 // gacha 記錄的快照格式必須和 runtime 相符；未記錄格式時不檢查。
-func TestLegacyArtifactChecksSnapshotFormat(t *testing.T) {
+func TestArtifactChecksSnapshotFormat(t *testing.T) {
 	gs := testSetting(1)
 	table := sampler.BuildAliasTableF64([]float64{1, 2})
 	bank := make([]byte, 2*testSeedLen)
 	load := func(fileFormat, runtimeFormat string) error {
 		files := fstest.MapFS{
-			gs.OptimalSetting.Gachas[0]:   &fstest.MapFile{Data: testGachaFormat(t, table, testSeedLen, fileFormat)},
-			gs.OptimalSetting.SeedBank[0]: &fstest.MapFile{Data: bank},
+			gachaPath(gs, 0):   &fstest.MapFile{Data: testGachaFormat(t, table, testSeedLen, fileFormat)},
+			bankPath(gs, 0): &fstest.MapFile{Data: bank},
 		}
-		a, err := loadLegacyArtifact(fsSource{fsys: files}, "k", pairCheck{snapshotSize: testSeedLen, snapshotFormat: runtimeFormat}, gs)
+		a, err := loadModesArtifact(fsSource{fsys: files}, "k", pairCheck{snapshotSize: testSeedLen, snapshotFormat: runtimeFormat}, gs)
 		if err == nil {
 			_ = a.Close()
 		}
@@ -215,7 +221,7 @@ func TestLegacyArtifactChecksSnapshotFormat(t *testing.T) {
 }
 
 // 舊格式的 gacha.json.zst 不再載入，錯誤訊息指出要轉檔。
-func TestLegacyArtifactRejectsRetiredZstdGacha(t *testing.T) {
+func TestArtifactRejectsRetiredZstdGacha(t *testing.T) {
 	gs := testSetting(1)
 	enc, err := zstd.NewWriter(nil)
 	if err != nil {
@@ -224,22 +230,22 @@ func TestLegacyArtifactRejectsRetiredZstdGacha(t *testing.T) {
 	old := enc.EncodeAll([]byte(`{"picker":{"prob":[1],"aliases":[0],"size":1},"seed_len":8}`), nil)
 	_ = enc.Close()
 	files := fstest.MapFS{
-		gs.OptimalSetting.Gachas[0]:   &fstest.MapFile{Data: old},
-		gs.OptimalSetting.SeedBank[0]: &fstest.MapFile{Data: make([]byte, testSeedLen)},
+		gachaPath(gs, 0):   &fstest.MapFile{Data: old},
+		bankPath(gs, 0): &fstest.MapFile{Data: make([]byte, testSeedLen)},
 	}
-	_, err = loadLegacyArtifact(fsSource{fsys: files}, "k", testCheck, gs)
+	_, err = loadModesArtifact(fsSource{fsys: files}, "k", testCheck, gs)
 	if err == nil || !strings.Contains(err.Error(), "gacha.json.zst") || !strings.Contains(err.Error(), "migrate") {
 		t.Fatalf("error %v, want a pointer to the migration", err)
 	}
 }
 
 // 後一個 bet mode 載入失敗時，已載入的 mode 恰好釋放一次。
-func TestLegacyArtifactReleasesLoadedModesOnFailure(t *testing.T) {
+func TestArtifactReleasesLoadedModesOnFailure(t *testing.T) {
 	gs := testSetting(2)
 	files := testFS(t, gs, 3, 5)
-	files[gs.OptimalSetting.SeedBank[1]].Data = files[gs.OptimalSetting.SeedBank[1]].Data[1:]
+	files[bankPath(gs, 1)].Data = files[bankPath(gs, 1)].Data[1:]
 	source := &countingSource{artifactSource: fsSource{fsys: files}}
-	if _, err := loadLegacyArtifact(source, "k", testCheck, gs); err == nil {
+	if _, err := loadModesArtifact(source, "k", testCheck, gs); err == nil {
 		t.Fatal("a truncated seed bank was accepted")
 	}
 	if source.opens != 3 || source.closes != 3 {
@@ -248,7 +254,7 @@ func TestLegacyArtifactReleasesLoadedModesOnFailure(t *testing.T) {
 }
 
 // 首筆檢查收到每個 mode 的第一筆快照；失敗時回傳錯誤並釋放該 mode 與已載入的 mode。
-func TestLegacyArtifactChecksFirstSnapshot(t *testing.T) {
+func TestArtifactChecksFirstSnapshot(t *testing.T) {
 	gs := testSetting(2)
 	files := testFS(t, gs, 3, 5)
 	var seen [][]byte
@@ -256,7 +262,7 @@ func TestLegacyArtifactChecksFirstSnapshot(t *testing.T) {
 		seen = append(seen, append([]byte(nil), snapshot...))
 		return nil
 	}
-	if _, err := loadLegacyArtifact(fsSource{fsys: files}, "k", pairCheck{snapshotSize: testSeedLen, checkSnapshot: check}, gs); err != nil {
+	if _, err := loadModesArtifact(fsSource{fsys: files}, "k", pairCheck{snapshotSize: testSeedLen, checkSnapshot: check}, gs); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 2 || !bytes.Equal(seen[0], bytes.Repeat([]byte{1}, testSeedLen)) || !bytes.Equal(seen[1], seen[0]) {
@@ -266,7 +272,7 @@ func TestLegacyArtifactChecksFirstSnapshot(t *testing.T) {
 	reject := errors.New("format mismatch")
 	calls := 0
 	source := &countingSource{artifactSource: fsSource{fsys: files}}
-	_, err := loadLegacyArtifact(source, "k", pairCheck{snapshotSize: testSeedLen, checkSnapshot: func([]byte) error {
+	_, err := loadModesArtifact(source, "k", pairCheck{snapshotSize: testSeedLen, checkSnapshot: func([]byte) error {
 		calls++
 		if calls == 2 {
 			return reject

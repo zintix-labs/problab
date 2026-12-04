@@ -71,10 +71,7 @@ func (s *Store) Resolve(gs *spec.GameSetting) (*Artifact, error) {
 	if !gs.OptimalSetting.UseOptimal {
 		return nil, nil
 	}
-	load, key := loadLegacyArtifact, legacyKey(gs.OptimalSetting, gs.BetUnits)
-	if len(gs.OptimalSetting.Modes) > 0 {
-		load, key = loadModesArtifact, modesKey(gs.OptimalSetting.Modes, gs.BetUnits)
-	}
+	key := modesKey(gs.OptimalSetting.Modes, gs.BetUnits)
 
 	s.mu.Lock()
 	if s.closed {
@@ -104,7 +101,7 @@ func (s *Store) Resolve(gs *spec.GameSetting) (*Artifact, error) {
 	s.mu.Unlock()
 	defer s.loading.Done()
 
-	artifact, err := load(s.source, key, s.check, gs)
+	artifact, err := loadModesArtifact(s.source, key, s.check, gs)
 	s.loads.Add(1)
 
 	s.mu.Lock()
@@ -142,26 +139,6 @@ func (s *Store) Close() error {
 		}
 	})
 	return s.closeErr
-}
-
-func legacyKey(opt spec.OptimalSetting, betUnits []int) string {
-	var b strings.Builder
-	b.WriteString("legacy-v0\x00")
-	for _, path := range opt.Gachas {
-		b.WriteString(path)
-		b.WriteByte(0)
-	}
-	b.WriteByte(1)
-	for _, path := range opt.SeedBank {
-		b.WriteString(path)
-		b.WriteByte(0)
-	}
-	b.WriteByte(2)
-	for _, betUnit := range betUnits {
-		fmt.Fprintf(&b, "%d\x00", betUnit)
-	}
-	sum := sha256.Sum256([]byte(b.String()))
-	return "legacy:" + hex.EncodeToString(sum[:])
 }
 
 // modesKey identifies an optimal_setting.modes setting: every mode's start and

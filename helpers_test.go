@@ -78,7 +78,7 @@ func testOptimalConfigFS(t testing.TB) fs.FS {
 	if !testOptimalBlock.Match(raw) {
 		t.Fatal("demo config has no optimal_setting block")
 	}
-	block := "optimal_setting:\n  use_optimal: true\n  gachas: [game0/gacha.bin]\n  seed_bank: [game0/seed_bank.bin]\n\n"
+	block := "optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: game0/gacha.bin, bank: game0/seed_bank.bin}\n\n"
 	return fstest.MapFS{"game.yaml": &fstest.MapFile{Data: testOptimalBlock.ReplaceAllLiteral(raw, []byte(block))}}
 }
 

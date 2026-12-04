@@ -15,49 +15,76 @@
 package spec
 
 import (
+	"encoding/json"
+	"fmt"
+
 	"github.com/zintix-labs/problab/errs"
+	"gopkg.in/yaml.v3"
 )
 
+// OptimalSetting 是遊戲設定的 optimal_setting。開啟 optimal 時，modes[i] 列出 bet mode i 的
+// 起點來源：start 是初始段的 gacha，after 以入口值為鍵列出續段的 gacha。
 type OptimalSetting struct {
-	UseOptimal bool     `yaml:"use_optimal" json:"use_optimal"`
-	Gachas     []string `yaml:"gachas"      json:"gachas"`
-	SeedBank   []string `yaml:"seed_bank"   json:"seed_bank"`
-	// Modes is the segmented form: modes[i] gives the start gacha and the
-	// per-entry gachas of bet mode i. It excludes gachas and seed_bank.
-	Modes OptimalModes `yaml:"modes,omitempty" json:"modes,omitempty"`
+	UseOptimal bool         `yaml:"use_optimal"     json:"use_optimal"`
+	Modes      OptimalModes `yaml:"modes,omitempty" json:"modes,omitempty"`
 }
 
-// valid validates the OptimalSetting configuration.
-// Rules:
-// 0) modes excludes gachas and seed_bank, whether or not optimal is on.
-// 1) If UseOptimal is true, either modes is set or both gachas and seed_bank
-// are non-empty.
-// 2) gachas and seed_bank must have the same length (1:1 mapping).
-func (s OptimalSetting) valid() error {
-	if len(s.Modes) > 0 && (len(s.Gachas) > 0 || len(s.SeedBank) > 0) {
-		return errs.NewFatal("optimal_setting: modes cannot be combined with gachas and seed_bank")
+// retiredOptimalKeys 是 optimal_setting 已移除的寫法。遊戲設定整體以寬鬆方式解析，未知的鍵
+// 會被略過；這些鍵改為明確報錯，避免舊設定被默默當成沒有 optimal。
+var retiredOptimalKeys = map[string]string{
+	"gachas":    "optimal_setting.gachas and seed_bank are no longer supported",
+	"seed_bank": "optimal_setting.gachas and seed_bank are no longer supported",
+	"artifact":  "optimal_setting.artifact is no longer supported",
+}
+
+const modesHint = "list one entry per bet mode under optimal_setting.modes, e.g. `modes: [{start: {dist: <gacha.bin>, bank: <seed_bank.bin>}}]`"
+
+func retiredOptimalKey(key string) error {
+	if msg, ok := retiredOptimalKeys[key]; ok {
+		return fmt.Errorf("%s; %s", msg, modesHint)
 	}
+	return nil
+}
+
+// UnmarshalYAML 拒絕已移除的鍵，其餘照一般方式解析。
+func (s *OptimalSetting) UnmarshalYAML(node *yaml.Node) error {
+	target := yamlTarget(node)
+	if target.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(target.Content); i += 2 {
+			if err := retiredOptimalKey(target.Content[i].Value); err != nil {
+				return fmt.Errorf("line %d: %w", target.Content[i].Line, err)
+			}
+		}
+	}
+	type plain OptimalSetting
+	return node.Decode((*plain)(s))
+}
+
+// UnmarshalJSON 拒絕已移除的鍵，其餘照一般方式解析。
+func (s *OptimalSetting) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err == nil {
+		for key := range fields {
+			if err := retiredOptimalKey(key); err != nil {
+				return err
+			}
+		}
+	}
+	type plain OptimalSetting
+	return json.Unmarshal(raw, (*plain)(s))
+}
+
+// valid 檢查 optimal_setting：開啟 optimal 時 modes 不得為空，且每個位置都合法。
+// modes 的數量是否等於 bet_units 由 GameSetting 檢查。
+func (s OptimalSetting) valid() error {
 	if !s.UseOptimal {
 		return nil
 	}
-	if len(s.Modes) > 0 {
-		if err := validModes(s.Modes); err != nil {
-			return errs.NewFatal(err.Error())
-		}
-		return nil
+	if len(s.Modes) == 0 {
+		return errs.NewFatal("optimal_setting: modes must not be empty when use_optimal=true; " + modesHint)
 	}
-	if len(s.Gachas) == 0 {
-		return errs.NewFatal("optimal_setting: gachas must not be empty when use_optimal=true (optimal_setting.artifact is no longer supported; list gachas and seed_bank)")
-	}
-	if len(s.SeedBank) == 0 {
-		return errs.NewFatal("optimal_setting: seed_bank must not be empty when use_optimal=true")
-	}
-	if len(s.Gachas) != len(s.SeedBank) {
-		return errs.Fatalf(
-			"optimal_setting: gachas and seed_bank length mismatch (gachas=%d seed_bank=%d)",
-			len(s.Gachas),
-			len(s.SeedBank),
-		)
+	if err := validModes(s.Modes); err != nil {
+		return errs.NewFatal(err.Error())
 	}
 	return nil
 }

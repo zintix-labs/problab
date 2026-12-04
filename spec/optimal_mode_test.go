@@ -154,18 +154,16 @@ func TestOptimalSettingValidatesModes(t *testing.T) {
 		s    OptimalSetting
 		want string
 	}{
-		"exclusive":     {OptimalSetting{Modes: modes, Gachas: []string{"g"}, SeedBank: []string{"b"}}, "cannot be combined"},
-		"exclusive off": {OptimalSetting{UseOptimal: false, Modes: modes, Gachas: []string{"g"}}, "cannot be combined"},
-		"nil start":     {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{}}}, "start: is required"},
-		"nil entry":     {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{Start: natural(), After: map[int]*GachaSlot{3: nil}}}}, "after[3]: must not be nil"},
-		"half slot":     {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{Start: &GachaSlot{Dist: "g"}}}}, "both be paths"},
+		"nil start": {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{}}}, "start: is required"},
+		"nil entry": {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{Start: natural(), After: map[int]*GachaSlot{3: nil}}}}, "after[3]: must not be nil"},
+		"half slot": {OptimalSetting{UseOptimal: true, Modes: OptimalModes{{Start: &GachaSlot{Dist: "g"}}}}, "both be paths"},
 	} {
 		if err := c.s.valid(); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want %q", name, err, c.want)
 		}
 	}
 	if err := (OptimalSetting{UseOptimal: true, Modes: modes}).valid(); err != nil {
-		t.Fatalf("modes without gachas rejected: %v", err)
+		t.Fatalf("valid modes rejected: %v", err)
 	}
 	gs := &GameSetting{GameName: "test", BetUnits: []int{10, 20}, MaxWinLimit: 100, OptimalSetting: OptimalSetting{UseOptimal: true, Modes: modes}}
 	if err := gs.valid(); err == nil || !strings.Contains(err.Error(), "modes must have exactly one entry per bet_unit") {

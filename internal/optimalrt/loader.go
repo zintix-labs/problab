@@ -22,39 +22,6 @@ type pairCheck struct {
 	checkSnapshot  func([]byte) error // 不為 nil 時，以它檢查第一筆快照
 }
 
-func loadLegacyArtifact(source artifactSource, key string, check pairCheck, gs *spec.GameSetting) (*Artifact, error) {
-	opt := gs.OptimalSetting
-	if len(opt.Gachas) != len(gs.BetUnits) {
-		return nil, fmt.Errorf("gachas count (%d) must match bet_units count (%d)", len(opt.Gachas), len(gs.BetUnits))
-	}
-	if len(opt.SeedBank) != len(gs.BetUnits) {
-		return nil, fmt.Errorf("seed_bank count (%d) must match bet_units count (%d)", len(opt.SeedBank), len(gs.BetUnits))
-	}
-
-	modes := make([]modeSources, len(gs.BetUnits))
-	closeFns := make([]func() error, 0, len(gs.BetUnits))
-	loaded := false
-	defer func() {
-		if !loaded {
-			for i := len(closeFns) - 1; i >= 0; i-- {
-				_ = closeFns[i]()
-			}
-		}
-	}()
-	backend := ""
-	for i := range gs.BetUnits {
-		m, closeFn, modeBackend, err := loadGachaPair(source, opt.Gachas[i], opt.SeedBank[i], check)
-		if err != nil {
-			return nil, fmt.Errorf("load bet mode %d: %w", i, err)
-		}
-		closeFns = append(closeFns, closeFn)
-		backend = mergeBackend(backend, modeBackend)
-		modes[i] = modeSources{start: seedSource{seeded: true, pair: m}}
-	}
-	loaded = true
-	return newArtifact(key, backend, modes, gs.BetUnits, closeFns...), nil
-}
-
 // loadModesArtifact 載入 optimal_setting.modes：每個 bet mode 先載入 start，再依入口值遞增
 // 載入 after，讓載入順序與錯誤訊息固定。抽庫的位置經由 loadGachaPair（mmap 與首筆檢查），
 // 照常使用 RNG 的位置不開任何檔案。任一份失敗時，以相反順序釋放已載入的部分。同一組路徑
