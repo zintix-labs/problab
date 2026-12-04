@@ -16,14 +16,13 @@ package optimalrt
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
+	"github.com/zintix-labs/problab/gachabin"
 	"github.com/zintix-labs/problab/sdk/sampler"
 )
 
@@ -73,7 +72,7 @@ func TestPublishGachaPairWritesLoadablePair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, closeFn, _, err := loadGachaPair(source, GachaFile, SeedBankFile, testSeedLen, nil)
+	m, closeFn, _, err := loadGachaPair(source, GachaFile, SeedBankFile, testCheck)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,40 +82,31 @@ func TestPublishGachaPairWritesLoadablePair(t *testing.T) {
 	}
 }
 
-// 內容身分只看未壓縮的 gacha JSON 與 seed bank，與 zstd 的編碼設定無關。
-func TestGachaPairIDIgnoresCompression(t *testing.T) {
+// 內容身分由 gacha.bin 與 seed bank 的位元組決定：發布的 gacha.bin 就是 encodeGachaPair 的輸出，
+// 快照格式不同的同一張表是不同的內容。
+func TestGachaPairIDCoversFileBytes(t *testing.T) {
 	pair := testGachaPair(3)
-	raw, err := encodeGachaPair(pair)
+	pair.SnapshotFormat = "fmt/a"
+	gacha, err := encodeGachaPair(pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := PublishGachaPair(t.TempDir(), pair)
+	parent := t.TempDir()
+	published, err := PublishGachaPair(parent, pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if published.ID != gachaPairID(raw, pair.SeedBank) {
-		t.Fatal("ID is not derived from the uncompressed content")
+	if published.ID != gachaPairID(gacha, pair.SeedBank) {
+		t.Fatal("ID is not derived from the published bytes")
 	}
-	// 以另一種壓縮設定寫出同一份內容，重用驗證仍然通過。
-	other := t.TempDir()
-	target := filepath.Join(other, published.ID[:16])
-	if err := os.Mkdir(target, 0o755); err != nil {
-		t.Fatal(err)
+	stored, err := os.ReadFile(published.Gacha)
+	if err != nil || !bytes.Equal(stored, gacha) {
+		t.Fatalf("published gacha.bin differs from the encoded pair: %v", err)
 	}
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(target, GachaFile), enc.EncodeAll(raw, nil), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_ = enc.Close()
-	if err := os.WriteFile(filepath.Join(target, SeedBankFile), pair.SeedBank, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	again, err := PublishGachaPair(other, pair)
-	if err != nil || !again.Reused || again.ID != published.ID {
-		t.Fatalf("reuse across compression settings: %+v %v", again, err)
+	pair.SnapshotFormat = "fmt/b"
+	other, err := PublishGachaPair(parent, pair)
+	if err != nil || other.ID == published.ID || other.Reused {
+		t.Fatalf("a different snapshot format published as %+v: %v", other, err)
 	}
 }
 
@@ -237,17 +227,30 @@ func TestPublishGachaPairFailureRemovesStaging(t *testing.T) {
 	}
 }
 
-// 未壓縮的 gacha JSON 與載入器的型別一致：載入器能解析，欄位不多不少。
-func TestEncodeGachaPairMatchesLoaderShape(t *testing.T) {
-	raw, err := encodeGachaPair(testGachaPair(2))
+// 發布的 gacha.bin 記錄快照格式，載入時必須和 runtime 相符。
+func TestPublishGachaPairRecordsSnapshotFormat(t *testing.T) {
+	pair := testGachaPair(2)
+	pair.SnapshotFormat = "fmt/a"
+	published, err := PublishGachaPair(t.TempDir(), pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	data, err := os.ReadFile(published.Gacha)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 2 || fields["picker"] == nil || fields["seed_len"] == nil {
-		t.Fatalf("gacha JSON fields %v", fields)
+	f, err := gachabin.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.SnapshotFormat != gachabin.SnapshotFormatID("fmt/a") || f.SeedLen != testSeedLen || f.Size != 2 {
+		t.Fatalf("header %+v", f)
+	}
+	source, err := newDirSource(published.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := loadGachaPair(source, GachaFile, SeedBankFile, pairCheck{snapshotSize: testSeedLen, snapshotFormat: "fmt/b"}); err == nil {
+		t.Fatal("a pair was loaded under a different snapshot format")
 	}
 }

@@ -28,7 +28,7 @@ func routesArtifact(t *testing.T) *Artifact {
 	gs, files := modesSetting()
 	addPair(t, files, "a", 3)
 	addPair(t, files, "b", 5)
-	a, err := loadModesArtifact(fsSource{fsys: files}, "k", testSeedLen, nil, gs)
+	a, err := loadModesArtifact(fsSource{fsys: files}, "k", testCheck, gs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestArtifactPicks(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	natural, err := loadModesArtifact(fsSource{fsys: fstest.MapFS{}}, "k", testSeedLen, nil, modesNaturalSetting())
+	natural, err := loadModesArtifact(fsSource{fsys: fstest.MapFS{}}, "k", testCheck, modesNaturalSetting())
 	if err != nil {
 		t.Fatal(err)
 	}

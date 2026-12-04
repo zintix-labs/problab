@@ -271,7 +271,7 @@ func TestPanelModeServesOnlyDevWithoutMachinePools(t *testing.T) {
 	if !block.Match(raw) {
 		t.Fatal("demo config has no optimal_setting block")
 	}
-	missing := block.ReplaceAllLiteral(raw, []byte("optimal_setting:\n  use_optimal: true\n  gachas: [missing/gacha.json.zst]\n  seed_bank: [missing/seed_bank.bin]\n\n"))
+	missing := block.ReplaceAllLiteral(raw, []byte("optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: missing/gacha.bin, bank: missing/seed_bank.bin}\n\n"))
 	lab, err := problab.New(core.Default(), problab.Configs(fstest.MapFS{"game.yaml": &fstest.MapFile{Data: missing}}),
 		problab.Logics(demo_logic.Logics), problab.WithOptimalDir(t.TempDir()))
 	if err != nil {

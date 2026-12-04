@@ -25,7 +25,7 @@ import (
 )
 
 // GachaArtifactWriter publishes each verified mode as one gacha pair —
-// gacha.json.zst plus seed_bank.bin — in an immutable directory beneath
+// gacha.bin plus seed_bank.bin — in an immutable directory beneath
 // Directory/game_<gid>/mode_<mode>/. Every mode is published on its own; it does
 // not wait for sibling modes.
 type GachaArtifactWriter struct {
@@ -76,6 +76,7 @@ func (writer GachaArtifactWriter) PublishMode(
 	parent := filepath.Join(writer.Directory, fmt.Sprintf("game_%d", gid), fmt.Sprintf("mode_%d", mode.BetMode))
 	pair, err := optimalrt.PublishGachaPair(parent, optimalrt.GachaPair{
 		Picker: mode.Picker, SeedLen: len(mode.Samples[0].Snapshot), SeedBank: mode.SeedBank,
+		SnapshotFormat: snapshotFormat,
 	})
 	if err != nil {
 		return PublishedArtifact{}, fmt.Errorf("publish gacha mode %d: %w", mode.BetMode, err)

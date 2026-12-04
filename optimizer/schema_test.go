@@ -51,11 +51,11 @@ func TestSaveKeepsBetModesApart(t *testing.T) {
 	t.Chdir(t.TempDir())
 	g0, bank0 := testSaveInput(t, 1, 2)
 	g1, bank1 := testSaveInput(t, 3, 4, 5)
-	s0, err := new(Tuner).Save(7, 0, g0, bank0)
+	s0, err := new(Tuner).Save(7, 0, g0, bank0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s1, err := new(Tuner).Save(7, 1, g1, bank1)
+	s1, err := new(Tuner).Save(7, 1, g1, bank1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestSaveKeepsBetModesApart(t *testing.T) {
 
 	// 同一個 bet mode 換一份內容：新開目錄，舊目錄原樣保留。
 	g2, bank2 := testSaveInput(t, 6, 7)
-	s2, err := new(Tuner).Save(7, 0, g2, bank2)
+	s2, err := new(Tuner).Save(7, 0, g2, bank2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +91,11 @@ func TestSaveKeepsBetModesApart(t *testing.T) {
 func TestSaveReusesSameContent(t *testing.T) {
 	t.Chdir(t.TempDir())
 	gacha, bank := testSaveInput(t, 1, 2)
-	first, err := new(Tuner).Save(3, 0, gacha, bank)
+	first, err := new(Tuner).Save(3, 0, gacha, bank, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := new(Tuner).Save(3, 0, gacha, bank)
+	again, err := new(Tuner).Save(3, 0, gacha, bank, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestSaveReusesSameContent(t *testing.T) {
 func TestSaveOutputLoads(t *testing.T) {
 	t.Chdir(t.TempDir())
 	gacha, bank := testSaveInput(t, 1, 2, 3)
-	saved, err := new(Tuner).Save(0, 0, gacha, bank)
+	saved, err := new(Tuner).Save(0, 0, gacha, bank, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestSaveOutputLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := "optimal_setting:\n  use_optimal: true\n  gachas: [" + rel(saved.Gacha) + "]\n  seed_bank: [" + rel(saved.SeedBank) + "]\n\n"
+	block := "optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: " + rel(saved.Gacha) + ", bank: " + rel(saved.SeedBank) + "}\n\n"
 	cfg := regexp.MustCompile(`(?s)optimal_setting:.*?\n\n`).ReplaceAllLiteral(raw, []byte(block))
 	lab, err := problab.NewAuto(core.Default(), problab.Configs(fstest.MapFS{"game.yaml": &fstest.MapFile{Data: cfg}}),
 		problab.Logics(demo_logic.Logics), problab.WithOptimalDir(root))
@@ -148,7 +148,7 @@ func TestSaveFailureLeavesNoStaging(t *testing.T) {
 	}
 	t.Chdir(t.TempDir())
 	gacha, bank := testSaveInput(t, 1, 2)
-	published, err := new(Tuner).Save(3, 0, gacha, bank)
+	published, err := new(Tuner).Save(3, 0, gacha, bank, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestSaveFailureLeavesNoStaging(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
 
 	other, otherBank := testSaveInput(t, 7, 8, 9)
-	if _, err := new(Tuner).Save(3, 0, other, otherBank); err == nil {
+	if _, err := new(Tuner).Save(3, 0, other, otherBank, ""); err == nil {
 		t.Fatal("Save succeeded in a read-only directory")
 	}
 	entries, err := os.ReadDir(parent)

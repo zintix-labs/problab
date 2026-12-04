@@ -25,9 +25,8 @@ type cacheEntry struct {
 
 // Store owns all optimal artifacts for exactly one Problab instance.
 type Store struct {
-	source        artifactSource
-	snapshotSize  int
-	checkSnapshot func([]byte) error
+	source artifactSource
+	check  pairCheck
 
 	mu        sync.Mutex
 	entries   map[string]*cacheEntry
@@ -38,18 +37,29 @@ type Store struct {
 	loads     atomic.Uint64
 }
 
-// checkSnapshot 不為 nil 時，載入 gacha 的 seed bank 後以它檢查第一筆快照（例如以 runtime 的 PRNG
-// Restore），提前發現快照格式不符。
-func NewStore(source fs.FS, snapshotSize int, checkSnapshot func([]byte) error) *Store {
-	return &Store{source: fsSource{fsys: source}, snapshotSize: snapshotSize, checkSnapshot: checkSnapshot, entries: make(map[string]*cacheEntry)}
+// NewStore 從 fs.FS 讀取 optimal 檔案，全部讀入記憶體。snapshotSize 與 snapshotFormat 是 runtime
+// PRNG 的快照大小與格式（格式可為空字串），每一份 gacha 都必須相符。checkSnapshot 不為 nil 時，
+// 載入 seed bank 後以它檢查第一筆快照（例如以 runtime 的 PRNG Restore），提前發現快照格式不符。
+func NewStore(source fs.FS, snapshotSize int, snapshotFormat string, checkSnapshot func([]byte) error) *Store {
+	return &Store{
+		source:  fsSource{fsys: source},
+		check:   pairCheck{snapshotSize: snapshotSize, snapshotFormat: snapshotFormat, checkSnapshot: checkSnapshot},
+		entries: make(map[string]*cacheEntry),
+	}
 }
 
-func NewDirStore(root string, snapshotSize int, checkSnapshot func([]byte) error) (*Store, error) {
+// NewDirStore 從一般目錄讀取 optimal 檔案；在支援的平台上 gacha 與 seed bank 都以唯讀 mmap 開啟。
+// 參數意義同 NewStore。
+func NewDirStore(root string, snapshotSize int, snapshotFormat string, checkSnapshot func([]byte) error) (*Store, error) {
 	source, err := newDirSource(root)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{source: source, snapshotSize: snapshotSize, checkSnapshot: checkSnapshot, entries: make(map[string]*cacheEntry)}, nil
+	return &Store{
+		source:  source,
+		check:   pairCheck{snapshotSize: snapshotSize, snapshotFormat: snapshotFormat, checkSnapshot: checkSnapshot},
+		entries: make(map[string]*cacheEntry),
+	}, nil
 }
 
 // Resolve returns the single immutable Artifact associated with the setting.
@@ -61,10 +71,7 @@ func (s *Store) Resolve(gs *spec.GameSetting) (*Artifact, error) {
 	if !gs.OptimalSetting.UseOptimal {
 		return nil, nil
 	}
-	load, key := loadLegacyArtifact, legacyKey(gs.OptimalSetting, gs.BetUnits)
-	if len(gs.OptimalSetting.Modes) > 0 {
-		load, key = loadModesArtifact, modesKey(gs.OptimalSetting.Modes, gs.BetUnits)
-	}
+	key := modesKey(gs.OptimalSetting.Modes, gs.BetUnits)
 
 	s.mu.Lock()
 	if s.closed {
@@ -94,7 +101,7 @@ func (s *Store) Resolve(gs *spec.GameSetting) (*Artifact, error) {
 	s.mu.Unlock()
 	defer s.loading.Done()
 
-	artifact, err := load(s.source, key, s.snapshotSize, s.checkSnapshot, gs)
+	artifact, err := loadModesArtifact(s.source, key, s.check, gs)
 	s.loads.Add(1)
 
 	s.mu.Lock()
@@ -132,26 +139,6 @@ func (s *Store) Close() error {
 		}
 	})
 	return s.closeErr
-}
-
-func legacyKey(opt spec.OptimalSetting, betUnits []int) string {
-	var b strings.Builder
-	b.WriteString("legacy-v0\x00")
-	for _, path := range opt.Gachas {
-		b.WriteString(path)
-		b.WriteByte(0)
-	}
-	b.WriteByte(1)
-	for _, path := range opt.SeedBank {
-		b.WriteString(path)
-		b.WriteByte(0)
-	}
-	b.WriteByte(2)
-	for _, betUnit := range betUnits {
-		fmt.Fprintf(&b, "%d\x00", betUnit)
-	}
-	sum := sha256.Sum256([]byte(b.String()))
-	return "legacy:" + hex.EncodeToString(sum[:])
 }
 
 // modesKey identifies an optimal_setting.modes setting: every mode's start and

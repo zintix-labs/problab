@@ -382,7 +382,7 @@ func (t *Tuner) Run(gid spec.GID, betmode int, lab *problab.Problab, seed int64)
 	if betmode >= len(betUnits) {
 		return errs.Warnf("betmode out of range: %d", betmode)
 	}
-	saved, err := t.Save(gid, betmode, ga, snap)
+	saved, err := t.Save(gid, betmode, ga, snap, lab.SnapshotFormat())
 	if err != nil {
 		return err
 	}
@@ -457,18 +457,20 @@ func (t *Tuner) stdfitness(round int, wins []float64, weights []float64, c *core
 	return 0, false
 }
 
-// SavedGacha 是 Save 發布的一對 gacha 與 seed bank。遊戲設定的 gachas／seed_bank 指向 Gacha 與 SeedBank。
+// SavedGacha 是 Save 發布的一對 gacha 與 seed bank。遊戲設定的 optimal_setting.modes[i].start
+// 以 dist、bank 指向 Gacha 與 SeedBank。
 type SavedGacha struct {
 	ID       string // 內容身分
 	Dir      string // 發布目錄，發布後不再改寫
-	Gacha    string // Dir/gacha.json.zst
+	Gacha    string // Dir/gacha.bin
 	SeedBank string // Dir/seed_bank.bin
 	Reused   bool   // 同一份內容已發布過，沿用既有目錄
 }
 
 // Save 把一個 bet mode 的結果發布到 build/optimizer/game_<gid>/mode_<betMode>/ 底下以內容身分命名的新目錄。
-// 既有目錄不會被改寫；同一份內容重跑時沿用既有目錄。
-func (t *Tuner) Save(gid spec.GID, betMode int, gc *Gacha, snap []byte) (SavedGacha, error) {
+// 既有目錄不會被改寫；同一份內容重跑時沿用既有目錄。snapshotFormat 是產生 snap 的 PRNG 的快照格式
+// （Problab.SnapshotFormat），記錄在 gacha.bin 中，載入時必須和 runtime 相符；空字串表示未指定。
+func (t *Tuner) Save(gid spec.GID, betMode int, gc *Gacha, snap []byte, snapshotFormat string) (SavedGacha, error) {
 	if betMode < 0 {
 		return SavedGacha{}, errs.Warnf("save: bet mode must be >= 0: %d", betMode)
 	}
@@ -482,7 +484,7 @@ func (t *Tuner) Save(gid spec.GID, betMode int, gc *Gacha, snap []byte) (SavedGa
 		return SavedGacha{}, errs.Warnf("save: snap is empty")
 	}
 	parent := filepath.Join("build", "optimizer", fmt.Sprintf("game_%d", gid), fmt.Sprintf("mode_%d", betMode))
-	pair, err := optimalrt.PublishGachaPair(parent, optimalrt.GachaPair{Picker: gc.Picker, SeedLen: gc.SeedLen, SeedBank: snap})
+	pair, err := optimalrt.PublishGachaPair(parent, optimalrt.GachaPair{Picker: gc.Picker, SeedLen: gc.SeedLen, SeedBank: snap, SnapshotFormat: snapshotFormat})
 	if err != nil {
 		return SavedGacha{}, errs.Wrap(err, "save")
 	}

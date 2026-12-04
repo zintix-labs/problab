@@ -311,8 +311,9 @@ type CandidateSelectionOptions struct {
 type OutputFormat string
 
 const (
-	// OutputOptimalGacha emits each mode as one gacha pair — zstd-compressed JSON
-	// AliasTableF64 plus raw seed bank — consumed through gachas/seed_bank config.
+	// OutputOptimalGacha emits each mode as one gacha pair — gacha.bin (the
+	// AliasTableF64 in the gachabin format) plus the raw seed bank — consumed
+	// through the optimal_setting.modes config.
 	OutputOptimalGacha OutputFormat = "optimal_gacha"
 	// RGS formats always use internal-ZSTD Parquet and streaming JSONL.zst.
 	OutputRGSOptimized OutputFormat = "rgs-optimized"

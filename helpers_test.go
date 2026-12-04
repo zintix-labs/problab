@@ -27,11 +27,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/zintix-labs/problab/demo/demo_configs"
 	"github.com/zintix-labs/problab/demo/demo_logic"
 	"github.com/zintix-labs/problab/dto"
 	"github.com/zintix-labs/problab/errs"
+	"github.com/zintix-labs/problab/gachabin"
 	"github.com/zintix-labs/problab/internal/optimalrt"
 	"github.com/zintix-labs/problab/sdk/buf"
 	"github.com/zintix-labs/problab/sdk/core"
@@ -78,7 +78,7 @@ func testOptimalConfigFS(t testing.TB) fs.FS {
 	if !testOptimalBlock.Match(raw) {
 		t.Fatal("demo config has no optimal_setting block")
 	}
-	block := "optimal_setting:\n  use_optimal: true\n  gachas: [game0/gacha.json.zst]\n  seed_bank: [game0/seed_bank.bin]\n\n"
+	block := "optimal_setting:\n  use_optimal: true\n  modes:\n    - start: {dist: game0/gacha.bin, bank: game0/seed_bank.bin}\n\n"
 	return fstest.MapFS{"game.yaml": &fstest.MapFile{Data: testOptimalBlock.ReplaceAllLiteral(raw, []byte(block))}}
 }
 
@@ -98,7 +98,7 @@ func testOptimalFS(t testing.TB, corrupt bool) fs.FS {
 func testGachaFS(t testing.TB, factory core.PRNGFactory) fstest.MapFS {
 	t.Helper()
 	var bank []byte
-	seedLen := 0
+	seedLen, format := 0, ""
 	for _, seed := range []int64{100, 200} {
 		rng, err := factory.New(core.EncodeInt64Seed(seed))
 		if err != nil {
@@ -108,21 +108,16 @@ func testGachaFS(t testing.TB, factory core.PRNGFactory) fstest.MapFS {
 		if err != nil {
 			t.Fatalf("snapshot PRNG: %v", err)
 		}
-		seedLen = len(snap)
+		seedLen, format = len(snap), core.SnapshotFormatOfPRNG(rng)
 		bank = append(bank, snap...)
 	}
-	raw, err := json.Marshal(Gacha{Picker: sampler.BuildAliasTableF64([]float64{1, 1}), SeedLen: seedLen})
+	gacha, err := gachabin.Encode(sampler.BuildAliasTableF64([]float64{1, 1}), seedLen, format)
 	if err != nil {
-		t.Fatalf("marshal test gacha: %v", err)
+		t.Fatalf("encode test gacha: %v", err)
 	}
-	enc, err := zstd.NewWriter(nil)
-	if err != nil {
-		t.Fatalf("create zstd encoder: %v", err)
-	}
-	defer func() { _ = enc.Close() }()
 	return fstest.MapFS{
-		"game0/gacha.json.zst": &fstest.MapFile{Data: enc.EncodeAll(raw, nil)},
-		"game0/seed_bank.bin":  &fstest.MapFile{Data: bank},
+		"game0/gacha.bin":     &fstest.MapFile{Data: gacha},
+		"game0/seed_bank.bin": &fstest.MapFile{Data: bank},
 	}
 }
 
@@ -436,6 +431,7 @@ func newEntryLibs(t *testing.T) *entryLibs {
 		}
 		published, err := optimalrt.PublishGachaPair(filepath.Join(libs.root, name), optimalrt.GachaPair{
 			Picker: sampler.BuildAliasTableF64(weights), SeedLen: len(bank) / n, SeedBank: bank,
+			SnapshotFormat: raw.SnapshotFormat(),
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -13,6 +13,8 @@ import (
 	"strings"
 )
 
+// artifactSource 提供 optimal 檔案。OpenBinary 回傳唯讀的檔案內容與釋放函式，以及後端名稱
+// （memory 或 mmap）；size 為負數時不檢查大小。
 type artifactSource interface {
 	ReadFile(name string) ([]byte, error)
 	OpenBinary(name string, size int64) ([]byte, func() error, string, error)
@@ -34,7 +36,7 @@ func (s fsSource) OpenBinary(name string, size int64) ([]byte, func() error, str
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if int64(len(data)) != size {
+	if size >= 0 && int64(len(data)) != size {
 		return nil, nil, "", fmt.Errorf("size mismatch for %s: got=%d want=%d", name, len(data), size)
 	}
 	return data, func() error { return nil }, "memory", nil
@@ -93,7 +95,7 @@ func (s *dirSource) OpenBinary(name string, size int64) ([]byte, func() error, s
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if int64(len(data)) != size {
+	if size >= 0 && int64(len(data)) != size {
 		return nil, nil, "", fmt.Errorf("size mismatch for %s: got=%d want=%d", name, len(data), size)
 	}
 	return data, func() error { return nil }, "memory", nil

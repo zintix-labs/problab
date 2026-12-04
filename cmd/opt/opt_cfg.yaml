@@ -186,7 +186,7 @@ plans:
     # Native formats share the verified AliasTableF64 and seed bank.
     # RGS formats use point probabilities (optimized) or no LP (collected).
     output:
-      # optimal_gacha: gacha.json.zst + seed_bank.bin per bet mode.
+      # optimal_gacha: gacha.bin + seed_bank.bin per bet mode.
       # rgs-collected: complete collection catalog + results.jsonl.zst; skips LP.
       # rgs-optimized: LP point distribution.parquet + results.jsonl.zst.
       # Both RGS formats always use ZSTD (internal compression for Parquet).
@@ -198,12 +198,13 @@ plans:
         - optimal_gacha
 
       # Common output root. Each successful mode is published on its own as
-      #   <directory>/gacha/game_<gid>/mode_<mode>/<id>/gacha.json.zst
+      #   <directory>/gacha/game_<gid>/mode_<mode>/<id>/gacha.bin
       #   <directory>/gacha/game_<gid>/mode_<mode>/<id>/seed_bank.bin
       # where <id> comes from the content. The pair is written to a staging
       # directory, checked with the production loader, and renamed into place;
       # a published directory is never rewritten, and rerunning with the same
-      # content reuses it. Point the game config's gachas/seed_bank at the pair.
+      # content reuses it. Point the game config's optimal_setting.modes[i].start
+      # (dist: gacha.bin, bank: seed_bank.bin) at the pair.
       directory: build/optimizer
 
 # =============================================================================

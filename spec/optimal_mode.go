@@ -59,7 +59,8 @@ func (ms *OptimalModes) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // GachaSlot 是庫的位置。Dist 與 Bank 都有值時從這一對抽 seed；都為空時這一段照常使用 RNG
-// （設定中寫成 {dist: null, bank: null}）。路徑的解析方式與 gachas／seed_bank 相同。
+// （設定中寫成 {dist: null, bank: null}）。路徑相對於 optimal 來源的根目錄（WithOptimalDir 或
+// WithOptimalFS），以 / 分隔，不得是絕對路徑，也不得含有 ..。Dist 指向 gacha.bin，Bank 指向 seed bank。
 type GachaSlot struct {
 	Dist string
 	Bank string
