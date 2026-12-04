@@ -14,20 +14,12 @@ import (
 	"sync/atomic"
 
 	"github.com/zintix-labs/problab/sdk/core"
-	"github.com/zintix-labs/problab/sdk/sampler"
 )
 
 type picker interface {
 	Pick(*core.Core) int
 	Len() int
 }
-
-type legacyPicker struct {
-	table *sampler.AliasTableF64
-}
-
-func (p legacyPicker) Pick(c *core.Core) int { return p.table.Pick(c) }
-func (p legacyPicker) Len() int              { return p.table.Size }
 
 type mode struct {
 	picker  picker
@@ -80,7 +72,8 @@ func (a *Artifact) ID() string {
 	return a.id
 }
 
-// Backend reports how the seed banks are backed: memory, mmap, or mixed.
+// Backend reports how the gachas and seed banks are backed: memory, mmap,
+// mixed, or none when every slot uses the machine RNG.
 func (a *Artifact) Backend() string {
 	if a == nil {
 		return ""

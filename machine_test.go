@@ -150,7 +150,7 @@ func TestSpinUnsafeCaptureParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg = []byte(strings.Replace(string(cfg), "bet_units : [40]", "bet_units : [40, 80]", 1))
-			cfg = []byte(strings.Replace(string(cfg), "gachas: [game0/gacha.json.zst]", "gachas: [game0/gacha.json.zst, game0/gacha.json.zst]", 1))
+			cfg = []byte(strings.Replace(string(cfg), "gachas: [game0/gacha.bin]", "gachas: [game0/gacha.bin, game0/gacha.bin]", 1))
 			cfg = []byte(strings.Replace(string(cfg), "seed_bank: [game0/seed_bank.bin]", "seed_bank: [game0/seed_bank.bin, game0/seed_bank.bin]", 1))
 			artifacts := testOptimalFS(t, false)
 			lab, err := NewAuto(core.Default(), Configs(fstest.MapFS{"game.yaml": &fstest.MapFile{Data: cfg}}), Logics(demo_logic.Logics), WithOptimalFS(artifacts))

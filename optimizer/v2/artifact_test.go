@@ -15,11 +15,8 @@
 package v2
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -27,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
+	"github.com/zintix-labs/problab/gachabin"
 	"github.com/zintix-labs/problab/sdk/sampler"
 	"github.com/zintix-labs/problab/spec"
 )
@@ -244,23 +241,19 @@ func readTestPair(t *testing.T, published PublishedArtifact) (legacyTestGacha, [
 	if len(published.Paths) != 2 {
 		t.Fatalf("published paths=%v", published.Paths)
 	}
-	compressed, err := os.ReadFile(published.Paths[0])
+	data, err := os.ReadFile(published.Paths[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := zstd.NewReader(bytes.NewReader(compressed))
+	file, err := gachabin.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	raw, err := io.ReadAll(reader)
+	table, err := file.AliasTable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gacha legacyTestGacha
-	if err := json.Unmarshal(raw, &gacha); err != nil {
-		t.Fatal(err)
-	}
+	gacha := legacyTestGacha{Picker: table, SeedLen: file.SeedLen}
 	bank, err := os.ReadFile(published.Paths[1])
 	if err != nil {
 		t.Fatal(err)
@@ -269,8 +262,8 @@ func readTestPair(t *testing.T, published PublishedArtifact) (legacyTestGacha, [
 }
 
 type legacyTestGacha struct {
-	Picker  *sampler.AliasTableF64 `json:"picker"`
-	SeedLen int                    `json:"seed_len"`
+	Picker  *sampler.AliasTableF64
+	SeedLen int
 }
 
 // Each mode is published on its own, beneath game_<gid>/mode_<mode>/, without

@@ -38,9 +38,10 @@ func NewProbLab() (*problab.Problab, error) {
 // disk instead of running unoptimized. Point root at the optimizer output —
 // cmd/opt publishes each bet mode at
 // <output.directory>/gacha/game_<gid>/mode_<mode>/<id>/ — set use_optimal and
-// the gachas/seed_bank paths (relative to root) in the game config, and the lab
-// maps the seed banks through mmap. This is how you exercise an optimizer run
-// end to end without wiring problab.NewAuto by hand.
+// each bet mode's modes[i].start.dist/bank paths (relative to root) in the game
+// config, and the lab maps the gachas and seed banks through mmap. This is how
+// you exercise an optimizer run end to end without wiring problab.NewAuto by
+// hand.
 func NewProbLabWithOptimalDir(root string) (*problab.Problab, error) {
 	return newProbLab(problab.WithOptimalDir(root))
 }

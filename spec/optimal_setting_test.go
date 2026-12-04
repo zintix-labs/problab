@@ -17,7 +17,7 @@ func TestOptimalSettingRequiresExactBetUnitCoverage(t *testing.T) {
 		MaxWinLimit: 100,
 		OptimalSetting: OptimalSetting{
 			UseOptimal: true,
-			Gachas:     []string{"gacha_0.json.zst"},
+			Gachas:     []string{"gacha_0.bin"},
 			SeedBank:   []string{"seed_bank_0.bin"},
 		},
 	}
@@ -30,7 +30,7 @@ func TestOptimalSettingRequiresExactBetUnitCoverage(t *testing.T) {
 func TestOptimalSettingAcceptsExactBetUnitCoverage(t *testing.T) {
 	s := OptimalSetting{
 		UseOptimal: true,
-		Gachas:     []string{"gacha_0.json.zst", "gacha_1.json.zst"},
+		Gachas:     []string{"gacha_0.bin", "gacha_1.bin"},
 		SeedBank:   []string{"seed_bank_0.bin", "seed_bank_1.bin"},
 	}
 	if err := s.valid(); err != nil {

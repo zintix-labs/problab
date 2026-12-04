@@ -123,7 +123,7 @@ type Problab struct {
 // ProblabOption 是 Problab 的選項函數類型。
 type ProblabOption func(*Problab)
 
-// WithOptimalFS 設置可攜式優化文件系統。gacha 的 seed bank 只讀入記憶體一次。
+// WithOptimalFS 設置可攜式優化文件系統。gacha.bin 與 seed bank 只讀入記憶體一次。
 // 正式環境若要 mmap 請使用 WithOptimalDir；已映射的檔案不得原地改寫。
 func WithOptimalFS(optimalFS fs.FS) ProblabOption {
 	return func(p *Problab) {
@@ -132,10 +132,14 @@ func WithOptimalFS(optimalFS fs.FS) ProblabOption {
 	}
 }
 
-// WithOptimalDir configures a regular-file optimal directory. Gacha seed banks
-// are opened through the read-only mmap backend on supported Unix platforms; a
-// mapped file must not be rewritten in place. It is mutually exclusive with
-// WithOptimalFS.
+// WithOptimalDir configures a regular-file optimal directory. Gacha files
+// (gacha.bin) and seed banks are opened through the read-only mmap backend on
+// supported Unix platforms, so the alias tables are sampled in place without
+// decoding; a mapped file must not be rewritten in place. It is mutually
+// exclusive with WithOptimalFS.
+//
+// Retired gacha.json.zst files are rejected; convert them with
+// `go run github.com/zintix-labs/problab/cmd/gacha migrate`.
 func WithOptimalDir(root string) ProblabOption {
 	return func(p *Problab) {
 		p.optimalDir = root
@@ -240,12 +244,12 @@ func New(cf core.PRNGFactory, cfgs []fs.FS, logics []*slot.LogicRegistry, opts .
 		return rng.Restore(append([]byte(nil), snapshot...))
 	}
 	if lab.optimalUseDir {
-		lab.optimal, err = optimalrt.NewDirStore(lab.optimalDir, len(probeSnapshot), checkSnapshot)
+		lab.optimal, err = optimalrt.NewDirStore(lab.optimalDir, len(probeSnapshot), snapshotFormat, checkSnapshot)
 		if err != nil {
 			return nil, errs.Wrap(err, "create optimal directory store")
 		}
 	} else {
-		lab.optimal = optimalrt.NewStore(lab.optimalFS, len(probeSnapshot), checkSnapshot)
+		lab.optimal = optimalrt.NewStore(lab.optimalFS, len(probeSnapshot), snapshotFormat, checkSnapshot)
 	}
 
 	return lab, nil

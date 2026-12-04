@@ -6,24 +6,23 @@
 package optimalrt
 
 import (
-	"bytes"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"math"
 	"sort"
 
-	"github.com/klauspost/compress/zstd"
-	"github.com/zintix-labs/problab/sdk/sampler"
+	"github.com/zintix-labs/problab/gachabin"
 	"github.com/zintix-labs/problab/spec"
 )
 
-type legacyGacha struct {
-	Picker  *sampler.AliasTableF64 `json:"picker"`
-	SeedLen int                    `json:"seed_len"`
+// pairCheck 是載入每一對 gacha 與 seed bank 時，依 runtime 的 PRNG 做的檢查。
+type pairCheck struct {
+	snapshotSize   int                // seed bank 每筆快照的 bytes 數，必須等於 gacha 的 seed_len
+	snapshotFormat string             // runtime PRNG 的快照格式；gacha 有記錄格式時必須相符
+	checkSnapshot  func([]byte) error // 不為 nil 時，以它檢查第一筆快照
 }
 
-func loadLegacyArtifact(source artifactSource, key string, expectedSnapshotSize int, checkSnapshot func([]byte) error, gs *spec.GameSetting) (*Artifact, error) {
+func loadLegacyArtifact(source artifactSource, key string, check pairCheck, gs *spec.GameSetting) (*Artifact, error) {
 	opt := gs.OptimalSetting
 	if len(opt.Gachas) != len(gs.BetUnits) {
 		return nil, fmt.Errorf("gachas count (%d) must match bet_units count (%d)", len(opt.Gachas), len(gs.BetUnits))
@@ -44,7 +43,7 @@ func loadLegacyArtifact(source artifactSource, key string, expectedSnapshotSize 
 	}()
 	backend := ""
 	for i := range gs.BetUnits {
-		m, closeFn, modeBackend, err := loadGachaPair(source, opt.Gachas[i], opt.SeedBank[i], expectedSnapshotSize, checkSnapshot)
+		m, closeFn, modeBackend, err := loadGachaPair(source, opt.Gachas[i], opt.SeedBank[i], check)
 		if err != nil {
 			return nil, fmt.Errorf("load bet mode %d: %w", i, err)
 		}
@@ -60,7 +59,7 @@ func loadLegacyArtifact(source artifactSource, key string, expectedSnapshotSize 
 // 載入 after，讓載入順序與錯誤訊息固定。抽庫的位置經由 loadGachaPair（mmap 與首筆檢查），
 // 照常使用 RNG 的位置不開任何檔案。任一份失敗時，以相反順序釋放已載入的部分。同一組路徑
 // 出現多次時各載入一次。
-func loadModesArtifact(files artifactSource, key string, expectedSnapshotSize int, checkSnapshot func([]byte) error, gs *spec.GameSetting) (*Artifact, error) {
+func loadModesArtifact(files artifactSource, key string, check pairCheck, gs *spec.GameSetting) (*Artifact, error) {
 	settings := gs.OptimalSetting.Modes
 	if len(settings) != len(gs.BetUnits) {
 		return nil, fmt.Errorf("modes count (%d) must match bet_units count (%d)", len(settings), len(gs.BetUnits))
@@ -83,7 +82,7 @@ func loadModesArtifact(files artifactSource, key string, expectedSnapshotSize in
 		if !slot.Seeded() {
 			return seedSource{}, nil
 		}
-		m, closeFn, slotBackend, err := loadGachaPair(files, slot.Dist, slot.Bank, expectedSnapshotSize, checkSnapshot)
+		m, closeFn, slotBackend, err := loadGachaPair(files, slot.Dist, slot.Bank, check)
 		if err != nil {
 			return seedSource{}, fmt.Errorf("%s: %w", where, err)
 		}
@@ -125,30 +124,47 @@ func sortedEntries(after map[int]*spec.GachaSlot) []int {
 	return entries
 }
 
-// loadGachaPair 載入一對 gacha 與 seed bank。seed bank 經由 OpenBinary 取得：目錄來源在支援的平台上
-// 是唯讀 mmap，其餘讀入記憶體；closeFn 釋放它。checkSnapshot 不為 nil 時，以它檢查第一筆快照。
-func loadGachaPair(source artifactSource, gachaPath, bankPath string, snapshotSize int, checkSnapshot func([]byte) error) (mode, func() error, string, error) {
-	gacha, err := loadLegacyGacha(source, gachaPath)
+// loadGachaPair 載入一對 gacha.bin 與 seed bank。兩者都經由 OpenBinary 取得：目錄來源在支援的
+// 平台上是唯讀 mmap，其餘讀入記憶體；closeFn 釋放兩者。gacha 的 alias 表直接讀取這份唯讀資料，
+// 不解碼、不複製。
+func loadGachaPair(source artifactSource, gachaPath, bankPath string, check pairCheck) (mode, func() error, string, error) {
+	data, closeGacha, gachaBackend, err := source.OpenBinary(gachaPath, -1)
 	if err != nil {
 		return mode{}, nil, "", fmt.Errorf("load gacha (%s): %w", gachaPath, err)
 	}
-	if gacha.SeedLen != snapshotSize {
-		return mode{}, nil, "", fmt.Errorf("gacha (%s) snapshot size mismatch: artifact=%d runtime=%d", gachaPath, gacha.SeedLen, snapshotSize)
+	release := closeGacha
+	fail := func(err error) (mode, func() error, string, error) {
+		_ = release()
+		return mode{}, nil, "", err
 	}
-	if gacha.Picker.Size > math.MaxInt/gacha.SeedLen {
-		return mode{}, nil, "", fmt.Errorf("gacha (%s) seed bank size overflows: size=%d seed_len=%d", gachaPath, gacha.Picker.Size, gacha.SeedLen)
-	}
-	bank, closeFn, backend, err := source.OpenBinary(bankPath, int64(gacha.Picker.Size*gacha.SeedLen))
+	f, err := gachabin.Parse(data)
 	if err != nil {
-		return mode{}, nil, "", fmt.Errorf("load seed_bank (%s): %w", bankPath, err)
+		return fail(fmt.Errorf("load gacha (%s): %w", gachaPath, err))
 	}
-	if checkSnapshot != nil {
-		if err := checkSnapshot(bank[:gacha.SeedLen]); err != nil {
-			_ = closeFn()
-			return mode{}, nil, "", fmt.Errorf("seed_bank (%s): the runtime PRNG rejects the first snapshot: %w", bankPath, err)
+	if f.SeedLen != check.snapshotSize {
+		return fail(fmt.Errorf("gacha (%s) snapshot size mismatch: artifact=%d runtime=%d", gachaPath, f.SeedLen, check.snapshotSize))
+	}
+	if err := f.CheckSnapshotFormat(check.snapshotFormat); err != nil {
+		return fail(fmt.Errorf("gacha (%s): %w", gachaPath, err))
+	}
+	table, err := f.Table()
+	if err != nil {
+		return fail(fmt.Errorf("load gacha (%s): %w", gachaPath, err))
+	}
+	if f.Size > math.MaxInt/f.SeedLen {
+		return fail(fmt.Errorf("gacha (%s) seed bank size overflows: size=%d seed_len=%d", gachaPath, f.Size, f.SeedLen))
+	}
+	bank, closeBank, bankBackend, err := source.OpenBinary(bankPath, int64(f.Size*f.SeedLen))
+	if err != nil {
+		return fail(fmt.Errorf("load seed_bank (%s): %w", bankPath, err))
+	}
+	release = func() error { return errors.Join(closeBank(), closeGacha()) }
+	if check.checkSnapshot != nil {
+		if err := check.checkSnapshot(bank[:f.SeedLen]); err != nil {
+			return fail(fmt.Errorf("seed_bank (%s): the runtime PRNG rejects the first snapshot: %w", bankPath, err))
 		}
 	}
-	return mode{picker: legacyPicker{table: gacha.Picker}, seedLen: gacha.SeedLen, bank: bank}, closeFn, backend, nil
+	return mode{picker: table, seedLen: f.SeedLen, bank: bank}, release, mergeBackend(gachaBackend, bankBackend), nil
 }
 
 func mergeBackend(current, next string) string {
@@ -156,54 +172,4 @@ func mergeBackend(current, next string) string {
 		return next
 	}
 	return "mixed"
-}
-
-func loadLegacyGacha(source artifactSource, path string) (*legacyGacha, error) {
-	if path == "" {
-		return nil, fmt.Errorf("gacha path is empty")
-	}
-	compressed, err := source.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read gacha file: %w", err)
-	}
-	zr, err := zstd.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, fmt.Errorf("create zstd reader: %w", err)
-	}
-	defer zr.Close()
-	jsonBytes, err := io.ReadAll(zr)
-	if err != nil {
-		return nil, fmt.Errorf("read decompressed data: %w", err)
-	}
-
-	var g legacyGacha
-	if err := json.Unmarshal(jsonBytes, &g); err != nil {
-		return nil, fmt.Errorf("unmarshal gacha json: %w", err)
-	}
-	if err := validateLegacyGacha(&g); err != nil {
-		return nil, err
-	}
-	return &g, nil
-}
-
-func validateLegacyGacha(g *legacyGacha) error {
-	if g.Picker == nil {
-		return fmt.Errorf("gacha picker is required")
-	}
-	if g.SeedLen <= 0 {
-		return fmt.Errorf("gacha seed_len must be > 0")
-	}
-	p := g.Picker
-	if p.Size <= 0 || len(p.Prob) != p.Size || len(p.Aliases) != p.Size {
-		return fmt.Errorf("invalid alias table dimensions: size=%d prob=%d aliases=%d", p.Size, len(p.Prob), len(p.Aliases))
-	}
-	for i := 0; i < p.Size; i++ {
-		if math.IsNaN(p.Prob[i]) || math.IsInf(p.Prob[i], 0) || p.Prob[i] < 0 || p.Prob[i] > 1 {
-			return fmt.Errorf("invalid alias probability at %d", i)
-		}
-		if p.Aliases[i] < 0 || p.Aliases[i] >= p.Size {
-			return fmt.Errorf("invalid alias index at %d: %d", i, p.Aliases[i])
-		}
-	}
-	return nil
 }
