@@ -14,9 +14,9 @@
 
 // Command gacha converts and inspects optimal gacha files.
 //
-//	gacha migrate -snapshot-format <format> <file.json.zst>...
-//	gacha migrate -no-snapshot-format <file.json.zst>...
-//	gacha inspect [-snapshot-format <format>] <gacha.bin>...
+//	gacha migrate -snapshot-format <format> [-force] <gacha.json.zst files>
+//	gacha migrate -no-snapshot-format [-force] <gacha.json.zst files>
+//	gacha inspect [-snapshot-format <format>] <gacha.bin files>
 //
 // migrate writes each retired gacha.json.zst as a gacha.bin next to it, named by
 // replacing .json.zst with .bin (gacha.json.zst → gacha.bin). The alias table and
@@ -49,13 +49,13 @@ func main() {
 }
 
 const usage = `usage:
-  gacha migrate -snapshot-format <format> [-force] <file.json.zst>...
-  gacha migrate -no-snapshot-format [-force] <file.json.zst>...
-  gacha inspect [-snapshot-format <format>] <gacha.bin>...`
+  gacha migrate -snapshot-format <format> [-force] <gacha.json.zst files>
+  gacha migrate -no-snapshot-format [-force] <gacha.json.zst files>
+  gacha inspect [-snapshot-format <format>] <gacha.bin files>`
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New(usage)
+		return fmt.Errorf("no command given\n%s", usage)
 	}
 	switch args[0] {
 	case "migrate":
@@ -86,7 +86,9 @@ func runMigrate(args []string, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("migrate %s: %w", src, err)
 		}
-		fmt.Fprintln(out, result)
+		if _, err := fmt.Fprintln(out, result); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -189,8 +191,10 @@ func runInspect(args []string, out io.Writer) error {
 				status = "ok (snapshot format matches)"
 			}
 		}
-		fmt.Fprintf(out, "%s\n  version          %d\n  entries          %d\n  seed_len         %d\n  seed bank bytes  %d\n  snapshot format  %s\n  %s\n",
-			path, gachabin.Version, f.Size, f.SeedLen, int64(f.Size)*int64(f.SeedLen), f.SnapshotFormat, status)
+		if _, err := fmt.Fprintf(out, "%s\n  version          %d\n  entries          %d\n  seed_len         %d\n  seed bank bytes  %d\n  snapshot format  %s\n  %s\n",
+			path, gachabin.Version, f.Size, f.SeedLen, int64(f.Size)*int64(f.SeedLen), f.SnapshotFormat, status); err != nil {
+			return err
+		}
 	}
 	return nil
 }
